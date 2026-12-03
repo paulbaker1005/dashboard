@@ -906,7 +906,7 @@ function viewOverview() {
   // ledger
   const groups = ['Spending', 'Savings', 'Bills'];
   const extra = [...new Set(its.map(i => i.group))].filter(g => !groups.includes(g));
-  let led = `<section class="panel" aria-labelledby="led-h"><div class="panel-h"><h3 id="led-h">Regular Payments</h3><span class="right">${esc(money(paidAmt, true))} of ${esc(money(planned, true))} paid</span><button class="btn small" data-act="edit-line" data-id="">Add line</button></div>
+  let led = `<section class="panel" aria-labelledby="led-h"><div class="panel-h"><h3 id="led-h">Regular Payments</h3><span class="right">${esc(money(paidAmt, true))} of ${esc(money(planned, true))} paid</span><button class="btn small ${S.armedClear ? 'danger' : ''}" data-act="clear-paid" title="Untick every payment for this month">${S.armedClear ? 'Tap again to clear' : 'Clear all'}</button><button class="btn small" data-act="edit-line" data-id="">Add line</button></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${paidAmt}"><span style="width:${planned ? (paidAmt / planned * 100).toFixed(1) : 0}%"></span></div>`;
   if (!its.length) led += '<div class="empty">No regular payments yet. Use Add line.</div>';
   for (const g of [...groups, ...extra]) {
@@ -1899,6 +1899,14 @@ document.addEventListener('click', async e => {
     p.months[k][it.id] = !st.paid;
     S.paid = p; render();
     try { await saveFin('paid'); } catch {}
+  } else if (act === 'clear-paid') {
+    // two taps, so one stray tap can't wipe the month's ticks
+    if (!S.armedClear) { S.armedClear = true; render(); setTimeout(() => { if (S.armedClear) { S.armedClear = false; render(); } }, 4000); return; }
+    S.armedClear = false;
+    const k = S.viewMonth, p = clone(S.paid) || { months: {} }; p.months = p.months || {};
+    p.months[k] = {}; for (const i of items()) p.months[k][i.id] = false; // false also overrides bank-matched ticks
+    S.paid = p; render();
+    try { await saveFin('paid'); toast('All payments unticked for this month.'); } catch {}
   } else if (act === 'del-tx') {
     const id = el.dataset.id, k = el.dataset.m;
     if (S.armedDelete !== id) { S.armedDelete = id; render(); return; }
