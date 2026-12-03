@@ -1,0 +1,13 @@
+# Only the page's code goes to GitHub. Your data never does.
+finances-data.json
+*.json
+!package.json
+Backups/
+backups/
+*backup*
+# local notes that mention folders on this PC
+SETUP.md
+# OneDrive / Windows clutter
+desktop.ini
+Thumbs.db
+~$*
