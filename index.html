@@ -232,6 +232,9 @@ td input.dd{width:64px;text-align:right}
 .gate-row{display:flex;gap:8px;width:100%}
 .gate-row input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 .gate-msg{font-size:13px;color:var(--muted);min-height:1em}.gate-msg.bad{color:var(--bad)}
+/* dragging: a lifted copy follows the pointer, a dashed gap marks where it will land */
+.drag-ghost{position:fixed;z-index:60;pointer-events:none;margin:0;box-shadow:0 16px 40px rgba(0,0,0,.4);opacity:.97;background:var(--surface);border-radius:12px;transform:rotate(.5deg)}
+.drag-ph{border:2px dashed var(--accent);border-radius:12px;background:var(--accent-soft);box-sizing:border-box;min-height:28px}
 /* drag handles */
 .dh{width:22px;height:30px;border:0;background:transparent;color:var(--muted);cursor:grab;touch-action:none;display:grid;place-items:center;border-radius:6px;padding:0;flex:none}
 .dh:hover{background:var(--surface-2);color:var(--fg)}
@@ -424,7 +427,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
   <button type="button" class="link-btn" data-act="backup" id="backup-btn">Download backup</button>
   <span aria-hidden="true" id="backup-sep">·</span>
   <label class="link-btn" for="import-file">Restore a backup</label>
-  <input id="import-file" type="file" accept=".json,.csv,application/json,text/csv" hidden>
+  <input id="import-file" type="file" accept=".json,application/json" hidden>
   <span aria-hidden="true" id="signout-sep" hidden>·</span>
   <button type="button" class="link-btn" data-act="signout" id="signout-btn" hidden>Sign out</button>
 </footer>
@@ -452,9 +455,8 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
     </div>
     <div class="field"><label for="add-desc">What was it?</label><input id="add-desc" type="text" maxlength="120" required placeholder="e.g. Plumber, birthday money"></div>
     <div class="field"><label for="add-cat">Category</label><select id="add-cat"></select></div>
-    <p class="note" id="add-note">Ad-hoc entries adjust your balance until the next bank sync. A matching bank transaction is linked automatically so it isn't counted twice.</p>
+    <p class="note" id="add-note">One-off payments adjust your balance until you next update it with Update on the Balance tile.</p>
     <div class="sheet-actions">
-      <button type="button" class="btn ghost danger" id="add-del" data-act="add-del" hidden style="margin-right:auto">Delete</button>
       <button type="button" class="btn" data-act="close-sheet">Cancel</button>
       <button type="submit" class="btn primary">Save payment</button>
     </div>
@@ -553,9 +555,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
     </div>
     <div class="row2">
       <div class="field"><label for="line-day">Day it goes out (1–31)</label><input id="line-day" type="number" min="1" max="31" placeholder="No set day"></div>
-      <div class="field"><label for="line-match">Bank match word</label><input id="line-match" maxlength="40" placeholder="e.g. EDF"></div>
     </div>
-    <p class="note">The bank match word is text from the bank's description. When a payment containing it comes in, this line is ticked as paid.</p>
     <div class="sheet-actions">
       <button type="button" class="btn ghost danger" id="line-del" data-act="line-del" style="margin-right:auto">Delete line</button>
       <button type="button" class="btn" data-act="close-sheet">Cancel</button>
@@ -762,72 +762,21 @@ document.addEventListener('visibilitychange', async () => {
 const items = () => (S.budget && S.budget.items) || [];
 const allTx = () => Object.values(S.months).flatMap(m => (m && m.items) || []);
 const monthTx = k => ((S.months[k] && S.months[k].items) || []);
-const visibleTx = list => list.filter(t => !t.matched);
 
 function currentBalance() {
   const a = S.account; if (!a) return null;
   const since = a.asOf || '';
-  const adj = sum(allTx().filter(t => t.source === 'manual' && !t.matched && (t.createdAt || '') > since), t => t.amount);
+  // payments you add after setting the balance adjust it until you next update the balance
+  const adj = sum(allTx().filter(t => t.source === 'manual' && (t.createdAt || '') > since), t => t.amount);
   return { value: Number(a.balance) + adj, adj, base: Number(a.balance), asOf: a.asOf, source: a.source };
 }
-function matchItem(desc, amount) {
-  const d = String(desc || '').toUpperCase();
-  const hits = items().filter(i => i.match && d.includes(String(i.match).toUpperCase()));
-  if (!hits.length) return null;
-  if (hits.length === 1) return hits[0];
-  const abs = Math.abs(amount);
-  const best = hits.slice().sort((x, y) => Math.abs(x.amount - abs) - Math.abs(y.amount - abs))[0];
-  // a match word shared by several lines (e.g. PAUL BAKER) also needs the amount to be close
-  return Math.abs(best.amount - abs) > 0.25 * best.amount ? null : best;
-}
-function paidState(item, k) {
-  const manual = S.paid && S.paid.months && S.paid.months[k] ? S.paid.months[k][item.id] : undefined;
-  if (manual === true || manual === false) return { paid: manual, how: 'manual' };
-  const tx = visibleTx(monthTx(k)).find(t => t.bid === item.id && t.amount < 0);
-  return tx ? { paid: true, how: 'auto', tx } : { paid: false, how: 'none' };
-}
-function billStatus(item, k, st) {
-  if (st.paid) return st.how === 'auto' ? ['Matched', 'auto'] : ['Paid', 'good'];
-  const cur = mkey(todayISO());
-  if (k < cur) return ['Not paid', 'bad'];
-  if (k > cur) return ['Upcoming', ''];
-  if (!item.day) return ['No date', ''];
-  const today = new Date().getDate();
-  if (item.day < today) return ['Late', 'bad'];
-  if (item.day - today <= 5) return ['Due soon', 'warn'];
-  return ['Due ' + ord(item.day), ''];
-}
-function categories() {
-  return [...items().map(i => i.name), ...GENERIC];
-}
-function groupOf(t) {
-  if (t.bid) { const it = items().find(i => i.id === t.bid); if (it) return it.group; }
-  if (t.amount > 0) return 'In';
-  if (t.cat === 'Transfer') return 'Transfer';
-  return 'Ad hoc';
-}
+// a payment counts as paid only when you tick it
+function paidState(item, k) { const m = S.paid && S.paid.months && S.paid.months[k]; return { paid: !!(m && m[item.id] === true) }; }
+function categories() { return [...items().map(i => i.name), ...GENERIC]; }
 
 /* ---------- charts ---------- */
 function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p; }
 const kfmt = v => v >= 1000 ? '£' + (v/1000).toFixed(v % 1000 ? 1 : 0).replace(/\.0$/,'') + 'k' : '£' + Math.round(v);
-
-function cashflowChart(keys) {
-  const data = keys.map(k => { const tx = visibleTx(monthTx(k)).filter(t => t.cat !== 'Transfer'); return { k, inn: sum(tx.filter(t => t.amount > 0), t => t.amount), out: -sum(tx.filter(t => t.amount < 0), t => t.amount) }; });
-  if (!data.some(d => d.inn || d.out)) return '<div class="empty">Money in and out per month appears here once you sync the bank or add payments.</div>';
-  const W = 560, H = 210, L = 46, R = 8, T = 10, B = 26;
-  const max = niceMax(Math.max(...data.map(d => Math.max(d.inn, d.out))));
-  const y = v => T + (H - T - B) * (1 - v / max);
-  const bw = (W - L - R) / data.length, w = Math.min(18, bw / 3);
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Money in and out for the last ${data.length} months">`;
-  for (let i = 0; i <= 4; i++) { const v = max * i / 4, yy = y(v); s += `<line class="grid-l" x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}"/><text x="${L-6}" y="${yy+4}" text-anchor="end">${kfmt(v)}</text>`; }
-  data.forEach((d, i) => {
-    const cx = L + bw * i + bw / 2;
-    s += `<rect x="${cx - w - 2}" y="${y(d.inn)}" width="${w}" height="${y(0) - y(d.inn)}" rx="3" fill="var(--c-in)"><title>${esc(monthLabel(d.k))} in: ${esc(money(d.inn))}</title></rect>`;
-    s += `<rect x="${cx + 2}" y="${y(d.out)}" width="${w}" height="${y(0) - y(d.out)}" rx="3" fill="var(--c-out)"><title>${esc(monthLabel(d.k))} out: ${esc(money(d.out))}</title></rect>`;
-    s += `<text x="${cx}" y="${H - 8}" text-anchor="middle">${esc(parseISO(d.k + '-01').toLocaleDateString('en-GB', {month:'short'}))}</text>`;
-  });
-  return s + '</svg><div class="legend" style="margin-top:8px"><div><i style="background:var(--c-in)"></i>Money in</div><div><i style="background:var(--c-out)"></i>Money out</div></div>';
-}
 
 function lineChart(rows, series, opts = {}) {
   if (rows.length < 2) return '<div class="empty">Add at least two valuations to see the trend.</div>';
@@ -879,7 +828,7 @@ function viewOverview() {
   const paidAmt = sum(states.filter(x => x.st.paid), x => x.i.amount);
   const toPay = planned - paidAmt;
   const bal = currentBalance();
-  const tx = visibleTx(monthTx(k));
+  const tx = (monthTx(k));
   const adhoc = tx.filter(t => !t.bid && t.cat !== 'Transfer');
   const adhocOut = -sum(adhoc.filter(t => t.amount < 0), t => t.amount);
   const adhocIn = sum(adhoc.filter(t => t.amount > 0), t => t.amount);
@@ -915,11 +864,10 @@ function viewOverview() {
     led += `<div class="group" data-sort-list="budget" data-group="${esc(g)}"><div class="group-h"><span>${esc(g)}</span><span>${esc(money(sum(gs, x => x.i.amount), true))}</span></div>`;
     if (!gs.length) led += '<div class="group-empty">No lines yet. Drag one here, or use Add line.</div>';
     for (const { i, st } of gs) {
-      const [lab, cls] = billStatus(i, k, st);
       led += `<div class="bill ${st.paid ? 'done' : ''}" data-sort-item="${esc(i.id)}">
         <button class="dh" data-drag="budget" aria-label="Move ${esc(i.name)}: drag, or use the up and down arrow keys" title="Drag to reorder">${GRIP}</button>
         <button class="tick ${st.paid ? 'on' : ''}" data-act="toggle-paid" data-id="${esc(i.id)}" aria-pressed="${st.paid}" aria-label="${st.paid ? 'Mark not paid' : 'Mark paid'}: ${esc(i.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}${st.how === 'auto' && st.tx ? ' · matched ' + esc(fmtDate(st.tx.date, {day:'numeric', month:'short'})) : ''}"><span>${esc(i.name)}</span>${i.day ? `<small>${esc(ord(i.day))}</small>` : ''}</div>
+        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${i.day ? `<small>${esc(ord(i.day))}</small>` : ''}</div>
         <span class="amt">${esc(money(i.amount, Number.isInteger(i.amount)))}</span>
         <button class="icon-btn" data-act="edit-line" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.name)}" title="Edit or delete">${PENCIL}</button></div>`;
     }
@@ -948,114 +896,10 @@ function viewOverview() {
       </div>
     </div></section>`;
 
-  const ren = renewals().filter(r => r.days <= 60).slice(0, 5);
-  const renHtml = `<section class="panel" aria-labelledby="ren-h"><div class="panel-h"><h3 id="ren-h">Coming up</h3><a class="right" href="#insurance">Insurance &amp; cars</a></div>
-    ${ren.length ? ren.map(r => renewRow(r)).join('') : '<div class="empty">No renewals, tax or MOT dates in the next 60 days.</div>'}</section>`;
 
   const PANELS = { budget: led, split: splitHtml };
   const withHandle = html => html.replace('<div class="panel-h">', `<div class="panel-h"><button class="dh" data-drag="ov" aria-label="Move this box: drag, or use the arrow keys" title="Drag to move this box">${GRIP}</button>`);
   h += `<div class="ov-stack" data-sort-list="ov" data-col="order">${ovLayout().map(id => `<div class="ov-item" data-sort-item="${id}">${withHandle(PANELS[id])}</div>`).join('')}</div>`;
-  return h;
-}
-
-function monthBar(k) {
-  const cur = mkey(todayISO());
-  return `<div class="monthbar">
-    <button class="btn small" data-act="month" data-n="-1" aria-label="Previous month">‹</button>
-    <h2>${esc(monthLabel(k))}</h2>
-    <button class="btn small" data-act="month" data-n="1" aria-label="Next month">›</button>
-    ${k !== cur ? '<button class="btn small ghost" data-act="month" data-n="0">Back to this month</button>' : ''}
-    <span class="spacer"></span><span class="muted" style="font-size:13px">Tax year ${esc(taxYear())}</span></div>`;
-}
-
-function txRow(t, withOps) {
-  const cats = categories();
-  const g = groupOf(t);
-  const armed = S.armedDelete === t.id;
-  return `<div class="tx"><div class="d"><div>${esc(t.desc || '(no description)')}</div>
-    <div class="meta"><span>${esc(fmtDate(t.date, {day:'numeric', month:'short'}))}</span><span>·</span><span>${esc(t.cat || g)}</span><span class="chip ${t.source === 'bank' ? 'auto' : ''}">${t.source === 'bank' ? 'Bank' : 'Ad hoc'}</span></div></div>
-    <div class="a ${t.amount >= 0 ? 'pos' : ''}">${esc(signed(t.amount))}<button class="icon-btn" data-act="edit-tx" data-id="${esc(t.id)}" data-m="${esc(mkey(t.date))}" aria-label="Edit ${esc(t.desc || 'payment')}" title="Edit or delete">${PENCIL}</button></div>
-    ${withOps ? `<div class="ops"><label class="muted" style="font-size:12px" for="cat-${esc(t.id)}">Category</label><select id="cat-${esc(t.id)}" data-act="recat" data-id="${esc(t.id)}" data-m="${esc(mkey(t.date))}">
-      ${[t.cat && !cats.includes(t.cat) ? t.cat : null, ...cats].filter(Boolean).map(c => `<option ${c === t.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <span style="flex:1"></span><button class="btn small ${armed ? 'danger' : 'ghost'}" data-act="del-tx" data-id="${esc(t.id)}" data-m="${esc(mkey(t.date))}">${armed ? 'Tap again to delete' : 'Delete'}</button></div>` : ''}</div>`;
-}
-
-function viewTransactions() {
-  const f = S.txFilter;
-  const months = Object.keys(S.months).filter(k => monthTx(k).length).sort().reverse();
-  let list = visibleTx(allTx());
-  if (f.month !== 'all') list = list.filter(t => mkey(t.date) === f.month);
-  if (f.source !== 'all') list = list.filter(t => t.source === f.source);
-  if (f.q) { const q = f.q.toLowerCase(); list = list.filter(t => (t.desc || '').toLowerCase().includes(q) || (t.cat || '').toLowerCase().includes(q)); }
-  list.sort((a, b) => (b.date + (b.createdAt || '')).localeCompare(a.date + (a.createdAt || '')));
-  const inn = sum(list.filter(t => t.amount > 0), t => t.amount), out = -sum(list.filter(t => t.amount < 0), t => t.amount);
-  let h = `<div class="monthbar"><h2>Transactions</h2></div>
-  <div class="filters">
-    <input id="f-q" type="search" placeholder="Search description or category" value="${esc(f.q)}" aria-label="Search transactions">
-    <select id="f-month" aria-label="Month"><option value="all">All months</option>${months.map(m => `<option value="${esc(m)}" ${f.month === m ? 'selected' : ''}>${esc(monthLabel(m))}</option>`).join('')}</select>
-    <select id="f-source" aria-label="Source"><option value="all">Bank and ad hoc</option><option value="bank" ${f.source === 'bank' ? 'selected' : ''}>Bank only</option><option value="manual" ${f.source === 'manual' ? 'selected' : ''}>Ad hoc only</option></select>
-  </div>
-  <div class="sumrow">
-    <div class="kpi"><span class="lab">Money in</span><span class="val pos">${esc(money(inn, true))}</span></div>
-    <div class="kpi"><span class="lab">Money out</span><span class="val">${esc(money(out, true))}</span></div>
-    <div class="kpi"><span class="lab">Net</span><span class="val ${inn - out >= 0 ? 'pos' : 'neg'}">${esc(signed(inn - out, true))}</span></div>
-  </div><section class="panel">`;
-  if (!list.length) h += '<div class="empty">No transactions match. Add an ad-hoc payment, or import a bank sync from <b>Bank &amp; data</b>.</div>';
-  let lastDay = '';
-  for (const t of list) {
-    if (t.date !== lastDay) { lastDay = t.date; h += `<div class="day-h">${esc(fmtDate(t.date, {weekday:'long', day:'numeric', month:'long'}))}</div>`; }
-    h += txRow(t, true);
-  }
-  return h + '</section>';
-}
-
-const GROUP_COLORS = { Spending: 'var(--c-spend)', Savings: 'var(--c-sav)', Bills: 'var(--c-bills)' };
-const groupOrder = b => { const base = ['Spending', 'Savings', 'Bills']; return [...base, ...[...new Set(b.items.map(i => i.group))].filter(g => !base.includes(g))]; };
-const groupTotals = b => groupOrder(b).map(g => ({ g, v: sum(b.items.filter(i => i.group === g), i => i.amount) })).filter(x => x.v || ['Spending', 'Savings', 'Bills'].includes(x.g));
-function viewBudget() {
-  if (!S.budgetDraft) S.budgetDraft = clone(S.budget || {incomes: [], items: []});
-  const b = S.budgetDraft;
-  const inc = sum(b.incomes, i => i.monthly), out = sum(b.items, i => i.amount);
-  const dirty = JSON.stringify(b) !== JSON.stringify(S.budget || {incomes: [], items: []});
-  const groups = ['Spending', 'Savings', 'Bills'];
-  let h = `<div class="monthbar"><h2>Budget</h2><span class="spacer"></span>
-    <button class="btn" data-act="budget-discard" ${dirty ? '' : 'disabled'}>Discard changes</button>
-    <button class="btn primary" data-act="budget-save" ${dirty ? '' : 'disabled'}>Save budget</button></div>
-  <div class="sumrow">
-    <div class="kpi"><span class="lab">Total in</span><span class="val" id="b-in">${esc(money(inc, true))}</span></div>
-    <div class="kpi"><span class="lab">Budgeted out</span><span class="val" id="b-out">${esc(money(out, true))}</span></div>
-    <div class="kpi"><span class="lab">Difference in vs out</span><span class="val ${inc - out >= 0 ? 'pos' : 'neg'}" id="b-diff">${esc(money(inc - out, true))}</span></div>
-  </div>
-  <div class="col">
-  <section class="panel"><div class="panel-h"><h3>Income</h3><span class="right">Monthly take-home, with annual salary for reference</span></div>
-  <div class="tbl-wrap"><table><thead><tr><th>Name</th><th class="num">Monthly</th><th class="num">Annual</th><th></th></tr></thead><tbody>
-  ${b.incomes.map((i, n) => `<tr><td><input aria-label="Income name" data-bi="incomes" data-n="${n}" data-f="name" value="${esc(i.name)}"></td>
-    <td class="num"><input class="n" type="number" step="0.01" aria-label="Monthly" data-bi="incomes" data-n="${n}" data-f="monthly" value="${esc(i.monthly)}"></td>
-    <td class="num"><input class="n" type="number" step="1" aria-label="Annual" data-bi="incomes" data-n="${n}" data-f="annual" value="${esc(i.annual ?? '')}"></td>
-    <td><button class="btn small ghost danger" data-act="budget-del" data-k="incomes" data-n="${n}" aria-label="Remove ${esc(i.name)}">Remove</button></td></tr>`).join('')}
-  </tbody></table></div><div style="margin-top:10px"><button class="btn small" data-act="budget-add" data-k="incomes">Add income</button></div></section>
-
-  <section class="panel"><div class="panel-h"><h3>Where it goes each month</h3><span class="right">Share of ${esc(money(inc, true))} income</span></div>
-    <div class="split">${groupTotals(b).map(g => `<span style="width:${(g.v / Math.max(inc, out, 1) * 100).toFixed(2)}%;background:${GROUP_COLORS[g.g] || 'var(--c-free)'}" title="${esc(g.g)}"></span>`).join('')}<span style="width:${(Math.max(0, inc - out) / Math.max(inc, out, 1) * 100).toFixed(2)}%;background:var(--c-free)"></span></div>
-    <div class="gsplit">${groupTotals(b).map(g => `<div class="gtile"><span class="lab"><i style="background:${GROUP_COLORS[g.g] || 'var(--c-free)'}"></i>${esc(g.g)}</span><span class="val" id="b-g-${esc(g.g)}">${esc(money(g.v, true))}</span><span class="sub" id="b-gp-${esc(g.g)}">${inc ? (g.v / inc * 100).toFixed(0) + '% of income' : ''}</span></div>`).join('')}
-      <div class="gtile"><span class="lab"><i style="background:var(--c-free)"></i>Left over</span><span class="val ${inc - out >= 0 ? 'pos' : 'neg'}" id="b-left">${esc(money(inc - out, true))}</span><span class="sub">Not budgeted</span></div></div>
-  </section>
-
-  <section class="panel"><div class="panel-h"><h3>Budget lines</h3><span class="right">"Bank match" is text from the bank description that marks the line as paid automatically</span></div>
-  <div class="tbl-wrap"><table><thead><tr><th>Group</th><th>Name</th><th class="num">£ / month</th><th class="num">Day</th><th>Bank match</th><th></th></tr></thead><tbody>
-  ${groupOrder(b).map(g => {
-    const rows = b.items.map((i, n) => ({ i, n })).filter(x => x.i.group === g);
-    return `<tr class="grp-row"><td colspan="2"><span class="grp-name"><i style="background:${GROUP_COLORS[g] || 'var(--c-free)'}"></i>${esc(g)}</span> <span class="muted">· ${rows.length} line${rows.length === 1 ? '' : 's'}</span></td>
-      <td class="num"><b id="b-gt-${esc(g)}">${esc(money(sum(rows, x => x.i.amount)))}</b></td><td colspan="3"></td></tr>` +
-    rows.map(({ i, n }) => `<tr>
-    <td><select aria-label="Group" data-bi="items" data-n="${n}" data-f="group">${[...new Set([...groups, i.group])].map(g => `<option ${g === i.group ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></td>
-    <td style="min-width:200px"><input aria-label="Name" data-bi="items" data-n="${n}" data-f="name" value="${esc(i.name)}"></td>
-    <td class="num"><input class="n" type="number" step="0.01" aria-label="Amount" data-bi="items" data-n="${n}" data-f="amount" value="${esc(i.amount)}"></td>
-    <td class="num"><input class="dd" type="number" min="1" max="31" aria-label="Day of month" data-bi="items" data-n="${n}" data-f="day" value="${esc(i.day ?? '')}"></td>
-    <td style="min-width:140px"><input aria-label="Bank match text" data-bi="items" data-n="${n}" data-f="match" value="${esc(i.match || '')}" placeholder="e.g. EDF"></td>
-    <td><button class="btn small ghost danger" data-act="budget-del" data-k="items" data-n="${n}" aria-label="Remove ${esc(i.name)}">Remove</button></td></tr>`).join('');
-  }).join('')}
-  </tbody></table></div><div style="margin-top:10px"><button class="btn small" data-act="budget-add" data-k="items">Add budget line</button></div></section></div>`;
   return h;
 }
 
@@ -1084,14 +928,6 @@ function renewals() {
   }
   return out.sort((a, b) => a.days - b.days);
 }
-// your own order (set by dragging) on the Insurance page; new reminders go to the end in date order
-function orderedRenewals() {
-  const ord = (S.insurance && S.insurance.order) || [];
-  const list = renewals();
-  if (!ord.length) return list;
-  const pos = id => { const i = ord.indexOf(id); return i < 0 ? 1e9 : i; };
-  return list.slice().sort((a, b) => pos(a.rid) - pos(b.rid) || a.days - b.days);
-}
 function dueAction(r) {
   const act = r.itemId ? 'item-edit' : r.kind === 'boiler' ? 'svc-edit' : 'renew-edit';
   const attrs = r.itemId ? `data-id="${esc(r.itemId)}"` : r.kind === 'boiler' ? 'data-id=""' : r.vid ? `data-vid="${esc(r.vid)}" data-field="${esc(r.field)}"` : `data-key="${esc(r.key)}"`;
@@ -1108,20 +944,6 @@ function renderDue() {
   el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<button class="due-pill ${r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : ''}" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(when(r.days))}</b></button>`).join('')
     + (due.length > shown.length ? `<span class="due-more" title="${esc(due.slice(3).map(r => r.label + ' ' + fmtDate(r.date)).join(', '))}">+${due.length - shown.length}</span>` : '');
 }
-function renewRow(r, draggable) {
-  let chip = ['In ' + r.days + ' days', ''];
-  if (r.kind === 'start' && r.days >= 0) chip = ['Starts in ' + r.days + ' days', 'good'];
-  else if (r.days < 0) chip = ['Out of date · Update', 'warn'];
-  else if (r.days === 0) chip = ['Today', 'bad'];
-  else if (r.days <= 30) chip = ['In ' + r.days + ' days', 'warn'];
-  if (r.kind === 'warranty' && r.days < 0) chip = ['Expired', 'bad'];
-  const attrs = r.itemId ? `data-id="${esc(r.itemId)}"` : r.kind === 'boiler' ? 'data-id=""' : r.vid ? `data-vid="${esc(r.vid)}" data-field="${esc(r.field)}"` : `data-key="${esc(r.key)}"`;
-  const act = r.itemId ? 'item-edit' : r.kind === 'boiler' ? 'svc-edit' : 'renew-edit';
-  const grip = draggable ? `<button class="grip" data-rid="${esc(r.rid)}" aria-label="Move ${esc(r.label)}: drag, or use the up and down arrow keys" title="Drag to reorder"><svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="3" r="1.6"/><circle cx="10" cy="3" r="1.6"/><circle cx="4" cy="9" r="1.6"/><circle cx="10" cy="9" r="1.6"/><circle cx="4" cy="15" r="1.6"/><circle cx="10" cy="15" r="1.6"/></svg></button>` : '';
-  return `<div class="renew${draggable ? ' drag' : ''}" data-rid="${esc(r.rid)}">${grip}<div><b>${esc(r.label)}</b><small>${esc(r.detail)} · ${esc(fmtDate(r.date))}</small></div>
-    <button class="chip act ${chip[1]}" data-act="${act}" ${attrs} title="Update this date">${esc(chip[0])}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button></div>`;
-}
-
 function viewInsurance() {
   const ins = S.insurance;
   if (!ins) return '<div class="empty">Insurance records will appear here once loaded.</div>';
@@ -1402,7 +1224,7 @@ function showError(e) {
     <button class="btn primary" data-act="retry">Try again</button>`);
 }
 function render() {
-  if (drag || sdrag) return;
+  if (sdrag) return;
   if (S.mode === 'signin' || S.mode === 'setup' || S.mode === 'error' || S.mode === 'config') { renderDue && $('#hdr-due') && ($('#hdr-due').hidden = true); return; } // never redraw under a drag in progress
   const r = route();
   document.querySelectorAll('#tabs a, #bottomnav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + r ? 'page' : 'false'));
@@ -1411,7 +1233,7 @@ function render() {
   const main = $('#main');
   // Keep half-edited budget inputs and focused fields intact when data arrives
   const ae = document.activeElement;
-  const SEARCH_IDS = ['f-q', 'home-q']; // search boxes redraw as you type and keep their focus
+  const SEARCH_IDS = ['home-q']; // the search box redraws as you type and keeps its focus
   if (main.dataset.view === r && main.contains(ae) && ae.matches('input,select,textarea') && !SEARCH_IDS.includes(ae.id)) { S.pendingRender = true; return; }
   S.pendingRender = false;
   let banner = '';
@@ -1442,19 +1264,11 @@ document.querySelectorAll('.sheet-back').forEach(b => b.addEventListener('click'
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); });
 
 /* ---------- add / edit payment ---------- */
-let dir = -1, editCtx = null;
-function openTxSheet(t, k) {
+let dir = -1;
+function openTxSheet() {
   $('#add-form').reset();
-  editCtx = t ? { id: t.id, k, armed: false } : null;
-  $('#add-title').textContent = t ? (t.source === 'bank' ? 'Edit bank payment' : 'Edit payment') : 'Add a payment';
-  $('#add-note').textContent = t ? (t.source === 'bank' ? 'This came from Nationwide. Your edits are kept, and the next refresh won\'t add it again.' : 'Changes save to this payment only.')
-    : 'Ad-hoc entries adjust your balance until the next bank sync. A matching bank transaction is linked automatically so it isn\'t counted twice.';
-  const del = $('#add-del'); del.hidden = !t; del.textContent = 'Delete';
-  setDir(t ? (t.amount >= 0 ? 1 : -1) : -1);
-  $('#add-amount').value = t ? Math.abs(t.amount).toFixed(2) : '';
-  $('#add-date').value = t ? t.date : todayISO();
-  $('#add-desc').value = t ? (t.desc || '') : '';
-  if (t && t.cat) { const sel = $('#add-cat'); if (![...sel.options].some(o => o.value === t.cat)) sel.add(new Option(t.cat, t.cat)); sel.value = t.cat; }
+  setDir(-1);
+  $('#add-date').value = todayISO();
   openSheet('add-sheet');
 }
 let lineCtx = null;
@@ -1468,7 +1282,6 @@ function openLine(id) {
   g.value = grp;
   $('#line-amount').value = it ? it.amount : '';
   $('#line-day').value = it && it.day ? it.day : '';
-  $('#line-match').value = it ? (it.match || '') : '';
   const del = $('#line-del'); del.hidden = !it; del.textContent = 'Delete line';
   openSheet('line-sheet');
 }
@@ -1494,7 +1307,7 @@ $('#line-form').addEventListener('submit', async e => {
   e.preventDefault(); if (!lineCtx) return;
   const b = clone(S.budget) || { incomes: [], items: [] };
   const vals = { name: $('#line-name').value.trim() || 'Untitled', group: $('#line-group').value, amount: Math.round((parseFloat($('#line-amount').value) || 0) * 100) / 100,
-    day: $('#line-day').value ? Math.min(31, Math.max(1, parseInt($('#line-day').value, 10))) : null, match: $('#line-match').value.trim() };
+    day: $('#line-day').value ? Math.min(31, Math.max(1, parseInt($('#line-day').value, 10))) : null };
   if (lineCtx.id) Object.assign(b.items.find(i => i.id === lineCtx.id) || {}, vals);
   else b.items.push(Object.assign({ id: uid() }, vals));
   S.budget = b; S.budgetDraft = null; const isNew = !lineCtx.id; lineCtx = null; closeSheets(); render();
@@ -1515,23 +1328,7 @@ $('#add-form').addEventListener('submit', async e => {
   if (!(amt > 0)) { toast('Enter an amount above £0.', true); return; }
   const date = $('#add-date').value || todayISO();
   const cat = $('#add-cat').value;
-  const it = items().find(i => i.name === cat);
-  if (editCtx) {
-    const oldK = editCtx.k, newK = mkey(date);
-    const om = clone(S.months[oldK]) || { items: [] };
-    const i = om.items.findIndex(x => x.id === editCtx.id);
-    if (i < 0) { editCtx = null; closeSheets(); return; }
-    const tx = om.items[i];
-    tx.amount = dir * amt; tx.date = date; tx.desc = $('#add-desc').value.trim(); tx.cat = cat;
-    if (it && tx.amount < 0) tx.bid = it.id; else delete tx.bid;
-    if (newK === oldK) S.months[oldK] = om;
-    else { om.items.splice(i, 1); S.months[oldK] = om; const nm = clone(S.months[newK]) || { items: [] }; nm.items.push(tx); S.months[newK] = nm; }
-    editCtx = null; closeSheets(); render();
-    try { await saveMonth(oldK); if (newK !== oldK) await saveMonth(newK); toast('Payment updated.'); } catch {}
-    return;
-  }
   const t = { id: uid(), date, amount: dir * amt, desc: $('#add-desc').value.trim(), cat, source: 'manual', createdAt: new Date().toISOString() };
-  if (it) t.bid = it.id;
   const k = mkey(date);
   const m = clone(S.months[k]) || { items: [] };
   m.items.push(t); S.months[k] = m;
@@ -1539,102 +1336,17 @@ $('#add-form').addEventListener('submit', async e => {
   try { await saveMonth(k); toast(`Saved ${signed(t.amount)} · ${t.desc}`); } catch {}
 });
 
-/* ---------- import ---------- */
+/* ---------- restore a backup ---------- */
 $('#import-file').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0]; e.target.value = '';
   if (!file) return;
-  const text = await file.text();
   try {
-    if (/\.csv$/i.test(file.name) || /^\s*["']?(Account|Date)/i.test(text)) return importCSV(text);
-    const data = JSON.parse(text);
-    if (data && data.kind === 'household-finances-backup') {
-      askConfirm('Restore this backup?', `This replaces the budget, balance, insurance, pension and all transactions here with the backup from ${fmtDate((data.exportedAt || '').slice(0, 10))}.`, 'Restore backup', () => restoreBackup(data));
-      return;
-    }
-    if (data && Array.isArray(data.accounts)) return importSync(data);
-    toast('That file isn\'t a bank sync, CSV statement or backup.', true);
-  } catch (err) { toast('Could not read that file. Is it the latest-sync.json from the sync script?', true); }
+    const data = JSON.parse(await file.text());
+    if (!data || data.kind !== 'household-finances-backup') { toast('That isn\'t a dashboard backup file (finances-backup-….json).', true); return; }
+    askConfirm('Restore this backup?', `This replaces everything here with the backup from ${fmtDate((data.exportedAt || '').slice(0, 10))}.`, 'Restore backup', () => restoreBackup(data));
+  } catch { toast('Couldn\'t read that file. Choose a finances-backup-….json file.', true); }
 });
 
-async function mergeBankTx(txs, balance) {
-  const known = new Set(allTx().filter(t => t.bankId).map(t => t.bankId));
-  const touched = new Set(); let added = 0, linked = 0;
-  for (const b of txs) {
-    if (!b.id || !b.date || known.has(b.id)) continue;
-    known.add(b.id);
-    const amount = Math.round(Number(b.amount) * 100) / 100;
-    const desc = String(b.description || b.counterparty || '').slice(0, 160);
-    const it = matchItem(desc, amount);
-    const t = { id: uid(), bankId: String(b.id), date: String(b.date).slice(0, 10), amount, desc, cat: it ? it.name : (b.kind && /^transfer/i.test(b.kind) ? 'Transfer' : amount > 0 ? 'Income' : 'Other'), source: 'bank', createdAt: new Date().toISOString() };
-    if (it && amount < 0) t.bid = it.id;
-    // link an ad-hoc entry for the same payment so it isn't counted twice
-    const cand = allTx().find(m => m.source === 'manual' && !m.matched && Math.abs(m.amount - amount) < 0.005 && Math.abs(parseISO(m.date) - parseISO(t.date)) <= 4 * 864e5);
-    if (cand) { cand.matched = t.bankId; if (!it && cand.cat) { t.cat = cand.cat; if (cand.bid) t.bid = cand.bid; } touched.add(mkey(cand.date)); linked++; }
-    const k = mkey(t.date);
-    if (!S.months[k]) S.months[k] = { items: [] };
-    S.months[k].items.push(t); touched.add(k); added++;
-  }
-  if (balance && isFinite(balance.amount)) {
-    const now = new Date().toISOString();
-    const a = clone(S.account) || { name: 'Nationwide current', history: [] };
-    a.balance = Math.round(Number(balance.amount) * 100) / 100; a.asOf = balance.asOf || now; a.source = 'bank';
-    a.history = (a.history || []).filter(h => h.d !== todayISO()).concat([{ d: todayISO(), b: a.balance }]).slice(-400);
-    S.account = a;
-  }
-  render();
-  try {
-    for (const k of touched) await saveMonth(k);
-    if (balance) await saveFin('account');
-    toast(`Imported ${added} new transaction${added === 1 ? '' : 's'}${linked ? `, linked ${linked} ad-hoc` : ''}${balance ? ' and updated the balance' : ''}.`);
-  } catch {}
-  return { added, linked };
-}
-
-function importSync(data) {
-  const acc = data.accounts[0];
-  if (!acc) { toast('The sync file has no accounts in it.', true); return; }
-  // ad-hoc entries already in the bank's balance are linked when their bank line arrives
-  return mergeBankTx(acc.transactions || [], acc.balance ? { amount: acc.balance.amount, asOf: data.generated } : null);
-}
-function parseCSV(text) {
-  const rows = []; let row = [], cell = '', q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
-    else if (c === '"') q = true; else if (c === ',') { row.push(cell); cell = ''; }
-    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
-    else cell += c;
-  }
-  if (cell || row.length) { row.push(cell); rows.push(row); }
-  return rows;
-}
-function importCSV(text) {
-  const rows = parseCSV(text.replace(/^﻿/, ''));
-  const num = s => { const v = parseFloat(String(s || '').replace(/[£,\s]/g, '')); return isFinite(v) ? v : 0; };
-  const parseDate = s => { s = String(s).trim(); let m = s.match(/^(\d{1,2})[\s\/-]([A-Za-z]{3}|\d{1,2})[\s\/-](\d{2,4})$/); if (!m) return null;
-    const mon = isNaN(m[2]) ? ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase()) + 1 : Number(m[2]);
-    const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]); return mon ? `${y}-${pad(mon)}-${pad(m[1])}` : null; };
-  let bal = null;
-  const balRow = rows.find(r => /^account balance/i.test(r[0] || ''));
-  if (balRow) bal = num(balRow.slice(1).join(''));
-  const hi = rows.findIndex(r => r.some(c => /^date$/i.test(c.trim())) && r.some(c => /description/i.test(c)));
-  if (hi < 0) { toast('Couldn\'t find the Date and Description columns in that CSV.', true); return; }
-  const H = rows[hi].map(c => c.trim().toLowerCase());
-  const ci = n => H.findIndex(h => h === n || h.includes(n));
-  const iD = ci('date'), iDesc = ci('description'), iOut = ci('paid out'), iIn = ci('paid in'), iAmt = H.indexOf('amount'), iBal = ci('balance'), iType = ci('transaction type');
-  const txs = []; const seen = {};
-  for (const r of rows.slice(hi + 1)) {
-    const date = parseDate(r[iD] || ''); if (!date) continue;
-    const amount = iAmt >= 0 ? num(r[iAmt]) : num(r[iIn]) - num(r[iOut]);
-    const desc = [iType >= 0 ? r[iType] : '', r[iDesc]].filter(Boolean).join(' ').trim();
-    const base = ['csv', date, amount.toFixed(2), desc, iBal >= 0 ? r[iBal] : ''].join('|');
-    seen[base] = (seen[base] || 0) + 1;
-    txs.push({ id: base + '|' + seen[base], date, amount, description: desc, _bal: iBal >= 0 ? num(r[iBal]) : null });
-  }
-  if (!txs.length) { toast('No transactions found in that CSV.', true); return; }
-  if (bal == null && iBal >= 0) { const asc = txs[0].date <= txs[txs.length - 1].date; bal = (asc ? txs[txs.length - 1] : txs[0])._bal; }
-  return mergeBankTx(txs, bal != null ? { amount: bal } : null);
-}
 async function restoreBackup(data) {
   applyData(data); render();
   try { await writeDoc(); toast('Backup restored.'); } catch {}
@@ -1692,78 +1404,62 @@ $('#renew-form').addEventListener('submit', async e => {
   try { await saveFin('insurance'); toast('Saved. The reminder now uses the new date.'); } catch {}
 });
 
-/* ---------- drag to reorder reminders (mouse, touch and keyboard) ---------- */
-async function saveOrder(list, focusRid) {
-  const ids = [...list.querySelectorAll('.renew')].map(r => r.dataset.rid);
-  const ins = clone(S.insurance) || {}; ins.order = ids; S.insurance = ins; render();
-  if (focusRid) { const g = document.querySelector(`.grip[data-rid="${CSS.escape(focusRid)}"]`); if (g) g.focus(); }
-  try { await saveFin('insurance'); } catch {}
-}
-let drag = null;
-document.addEventListener('pointerdown', e => {
-  const g = e.target.closest('.grip'); if (!g || e.button > 0) return;
-  e.preventDefault();
-  const row = g.closest('.renew');
-  try { g.setPointerCapture(e.pointerId); } catch {}
-  drag = { row, list: row.parentElement, moved: false };
-  row.classList.add('dragging'); document.body.classList.add('is-dragging');
-});
-document.addEventListener('pointermove', e => {
-  if (!drag) return;
-  const others = [...drag.list.querySelectorAll('.renew')].filter(r => r !== drag.row);
-  const before = others.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
-  if (before) { if (drag.row.nextElementSibling !== before) { drag.list.insertBefore(drag.row, before); drag.moved = true; } }
-  else if (drag.list.lastElementChild !== drag.row) { drag.list.appendChild(drag.row); drag.moved = true; }
-});
-const endDrag = () => {
-  if (!drag) return;
-  const d = drag; drag = null;
-  d.row.classList.remove('dragging'); document.body.classList.remove('is-dragging');
-  if (d.moved) { saveOrder(d.list); toast('Order saved.'); }
-};
-document.addEventListener('pointerup', endDrag);
-document.addEventListener('pointercancel', endDrag);
-document.addEventListener('keydown', e => {
-  const g = e.target.closest && e.target.closest('.grip'); if (!g) return;
-  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-  e.preventDefault();
-  const row = g.closest('.renew'), list = row.parentElement;
-  const sib = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
-  if (!sib) return;
-  if (e.key === 'ArrowUp') list.insertBefore(row, sib); else list.insertBefore(sib, row);
-  saveOrder(list, g.dataset.rid);
-});
-
 /* ---------- drag to reorder: budget lines and Overview boxes (mouse, touch, keyboard) ---------- */
 let sdrag = null;
 const sortLists = group => [...document.querySelectorAll(`[data-sort-list="${group}"]`)];
 const sortItems = list => [...list.querySelectorAll(':scope > [data-sort-item]')];
+const orderKey = group => sortLists(group).map(l => (l.dataset.group || l.dataset.col) + ':' + sortItems(l).map(x => x.dataset.sortItem).join(',')).join('|');
 document.addEventListener('pointerdown', e => {
-  const hdl = e.target.closest('.dh'); if (!hdl || e.button > 0) return;
+  const hdl = e.target.closest('.dh'); if (!hdl || e.button > 0 || sdrag) return;
   const item = hdl.closest('[data-sort-item]'); if (!item) return;
   e.preventDefault();
   try { hdl.setPointerCapture(e.pointerId); } catch {}
-  sdrag = { group: hdl.dataset.drag, item, moved: false };
-  item.classList.add('sorting'); document.body.classList.add('is-dragging');
+  const r = item.getBoundingClientRect(), group = hdl.dataset.drag;
+  const ph = document.createElement('div'); ph.className = 'drag-ph'; ph.style.height = r.height + 'px';
+  const ghost = item.cloneNode(true); ghost.classList.add('drag-ghost'); ghost.removeAttribute('data-sort-item');
+  Object.assign(ghost.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
+  const before = orderKey(group);
+  item.parentNode.insertBefore(ph, item); item.hidden = true; document.body.appendChild(ghost);
+  sdrag = { group, item, ph, ghost, before, home: [item.parentNode, ph.nextSibling], dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY };
+  document.body.classList.add('is-dragging');
+  requestAnimationFrame(dragTick);
 });
 document.addEventListener('pointermove', e => {
   if (!sdrag) return;
-  const lists = sortLists(sdrag.group); if (!lists.length) return;
-  const dist = l => { const b = l.getBoundingClientRect(); const dx = e.clientX < b.left ? b.left - e.clientX : e.clientX > b.right ? e.clientX - b.right : 0; const dy = e.clientY < b.top ? b.top - e.clientY : e.clientY > b.bottom ? e.clientY - b.bottom : 0; return dx + dy; };
-  const list = lists.reduce((a, l) => dist(l) < dist(a) ? l : a, lists[0]);
-  const others = sortItems(list).filter(x => x !== sdrag.item);
-  const before = others.find(x => { const b = x.getBoundingClientRect(); return e.clientY < b.top || (e.clientY <= b.bottom && e.clientX < b.left + b.width / 2); });
-  if (before) { if (sdrag.item.nextElementSibling !== before) { list.insertBefore(sdrag.item, before); sdrag.moved = true; } }
-  else { const last = others[others.length - 1]; if (sdrag.item.parentElement !== list || (last && last.nextElementSibling !== sdrag.item)) { list.appendChild(sdrag.item); sdrag.moved = true; } }
+  sdrag.x = e.clientX; sdrag.y = e.clientY;
+  sdrag.ghost.style.left = (e.clientX - sdrag.dx) + 'px'; sdrag.ghost.style.top = (e.clientY - sdrag.dy) + 'px';
+  placeGap(e.clientX, e.clientY);
 });
-const endSort = () => {
+// each frame: scroll near the screen edge, and move the gap if the pointer is over a new spot
+function dragTick() {
+  if (!sdrag) return;
+  const { x, y } = sdrag, edge = 70;
+  const step = y < edge ? -Math.ceil((edge - y) / 4) : y > innerHeight - edge ? Math.ceil((y - innerHeight + edge) / 4) : 0;
+  if (step) { window.scrollBy(0, step); placeGap(x, y); } // the page moved under a still pointer
+  requestAnimationFrame(dragTick);
+}
+function placeGap(x, y) {
+  const lists = sortLists(sdrag.group); if (!lists.length) return;
+  const dist = l => { const b = l.getBoundingClientRect(); return (x < b.left ? b.left - x : x > b.right ? x - b.right : 0) + (y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0); };
+  const list = lists.reduce((a, l) => dist(l) < dist(a) ? l : a, lists[0]);
+  const others = sortItems(list).filter(n => n !== sdrag.item);
+  const grid = sdrag.group === 'budget'; // lines sit in columns; Overview boxes stack top to bottom
+  const target = others.find(n => { const b = n.getBoundingClientRect(); return grid ? (y < b.top || (y <= b.bottom && x < b.left + b.width / 2)) : y < b.top + b.height / 2; });
+  const ph = sdrag.ph;
+  if (target) { if (ph.nextElementSibling !== target && !(ph.nextElementSibling === sdrag.item && sdrag.item.nextElementSibling === target)) list.insertBefore(ph, target); }
+  else { const last = others[others.length - 1]; const after = last ? last.nextSibling : null;
+    if (ph.parentNode !== list || (last && ph.previousElementSibling !== last && !(ph.previousElementSibling === sdrag.item && sdrag.item.previousElementSibling === last))) list.insertBefore(ph, after); }
+}
+function endSort(cancel) {
   if (!sdrag) return;
   const d = sdrag; sdrag = null;
-  d.item.classList.remove('sorting'); document.body.classList.remove('is-dragging');
-  if (d.moved) sortDrop(d.group); else render();
-};
-document.addEventListener('pointerup', endSort);
-document.addEventListener('pointercancel', endSort);
+  if (cancel) d.home[0].insertBefore(d.item, d.home[1]); else d.ph.parentNode.insertBefore(d.item, d.ph);
+  d.ph.remove(); d.ghost.remove(); d.item.hidden = false; document.body.classList.remove('is-dragging');
+  if (!cancel && orderKey(d.group) !== d.before) sortDrop(d.group); else render();
+}
+document.addEventListener('pointerup', () => endSort(false));
+document.addEventListener('pointercancel', () => endSort(true));
+document.addEventListener('keydown', e => { if (sdrag && e.key === 'Escape') { e.preventDefault(); endSort(true); } });
 document.addEventListener('keydown', e => {
   const hdl = e.target.closest && e.target.closest('.dh'); if (!hdl) return;
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -1800,7 +1496,7 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (el.tagName === 'SELECT' || el.tagName === 'INPUT') return;
-  const DELS = ['del-tx', 'del-veh', 'del-pol', 'del-tri'];
+  const DELS = ['del-veh', 'del-pol', 'del-tri'];
   if (S.armedDelete && !(DELS.includes(act) && [el.dataset.id, el.dataset.did].includes(S.armedDelete))) {
     const was = S.armedDelete; S.armedDelete = null;
     if (!DELS.includes(act) && was) render();
@@ -1820,17 +1516,6 @@ document.addEventListener('click', async e => {
     try { await saveHome(); toast(act === 'item-del' ? 'Item deleted.' : 'Service deleted.'); } catch {}
   } else if (act === 'open-add') {
     openTxSheet(null);
-  } else if (act === 'edit-tx') {
-    const t = monthTx(el.dataset.m).find(x => x.id === el.dataset.id); if (t) openTxSheet(t, el.dataset.m);
-  } else if (act === 'add-del') {
-    if (!editCtx) return;
-    if (!editCtx.armed) { editCtx.armed = true; el.textContent = 'Tap again to delete'; return; }
-    const k = editCtx.k, m = clone(S.months[k]); if (!m) return;
-    const gone = m.items.find(t => t.id === editCtx.id);
-    m.items = m.items.filter(t => t.id !== editCtx.id);
-    if (gone && gone.bankId) for (const t of m.items) if (t.matched === gone.bankId) delete t.matched;
-    S.months[k] = m; editCtx = null; closeSheets(); render();
-    try { await saveMonth(k); toast('Payment deleted.'); } catch {}
   } else if (act === 'inc-edit') {
     openInc(el.dataset.n);
   } else if (act === 'inc-del') {
@@ -1888,9 +1573,7 @@ document.addEventListener('click', async e => {
     else (ins[el.dataset.key] || []).splice(Number(el.dataset.idx), 1);
     S.insurance = ins; render();
     try { await saveFin('insurance'); toast(act === 'del-veh' ? 'Car removed.' : 'Policy deleted.'); } catch {}
-  } else if (act === 'close-sheet') closeSheets();
-  else if (act === 'month') {
-    const n = Number(el.dataset.n); S.viewMonth = n === 0 ? mkey(todayISO()) : shiftMonth(S.viewMonth, n); render();
+  } else if (act === 'close-sheet') { closeSheets();
   } else if (act === 'toggle-paid') {
     const it = items().find(i => i.id === el.dataset.id); if (!it) return;
     const k = S.viewMonth, st = paidState(it, k);
@@ -1904,33 +1587,9 @@ document.addEventListener('click', async e => {
     if (!S.armedClear) { S.armedClear = true; render(); setTimeout(() => { if (S.armedClear) { S.armedClear = false; render(); } }, 4000); return; }
     S.armedClear = false;
     const k = S.viewMonth, p = clone(S.paid) || { months: {} }; p.months = p.months || {};
-    p.months[k] = {}; for (const i of items()) p.months[k][i.id] = false; // false also overrides bank-matched ticks
+    p.months[k] = {}; for (const i of items()) p.months[k][i.id] = false;
     S.paid = p; render();
     try { await saveFin('paid'); toast('All payments unticked for this month.'); } catch {}
-  } else if (act === 'del-tx') {
-    const id = el.dataset.id, k = el.dataset.m;
-    if (S.armedDelete !== id) { S.armedDelete = id; render(); return; }
-    S.armedDelete = null;
-    const m = clone(S.months[k]); if (!m) return;
-    const gone = m.items.find(t => t.id === id);
-    m.items = m.items.filter(t => t.id !== id);
-    if (gone && gone.bankId) for (const t of m.items) if (t.matched === gone.bankId) delete t.matched;
-    S.months[k] = m; render();
-    try { await saveMonth(k); toast('Transaction deleted.'); } catch {}
-  } else if (act === 'budget-add') {
-    const b = S.budgetDraft;
-    if (el.dataset.k === 'incomes') b.incomes.push({ id: uid(), name: 'New income', monthly: 0, annual: null });
-    else b.items.push({ id: uid(), group: 'Bills', name: 'New bill', amount: 0, day: 1, match: '' });
-    render();
-  } else if (act === 'budget-del') {
-    S.budgetDraft[el.dataset.k].splice(Number(el.dataset.n), 1); render();
-  } else if (act === 'budget-discard') { S.budgetDraft = null; render(); }
-  else if (act === 'budget-save') {
-    const b = S.budgetDraft;
-    for (const i of b.items) { i.amount = Number(i.amount) || 0; i.day = i.day ? Math.min(31, Math.max(1, parseInt(i.day, 10))) : null; i.name = String(i.name || '').trim() || 'Untitled'; }
-    for (const i of b.incomes) { i.monthly = Number(i.monthly) || 0; i.annual = i.annual === '' || i.annual == null ? null : Number(i.annual); }
-    S.budget = clone(b); render();
-    try { await saveFin('budget'); toast('Budget saved.'); } catch {}
   } else if (act === 'signin') {
     G.msal.loginRedirect({ scopes: CONFIG.scopes, prompt: 'select_account' });
   } else if (act === 'signout') {
@@ -1959,42 +1618,11 @@ document.addEventListener('click', async e => {
 /* ---------- inputs ---------- */
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.bi && S.budgetDraft) {
-    const row = S.budgetDraft[t.dataset.bi][Number(t.dataset.n)];
-    row[t.dataset.f] = t.type === 'number' ? (t.value === '' ? null : Number(t.value)) : t.value;
-    // update save buttons without redrawing the table
-    const dirty = JSON.stringify(S.budgetDraft) !== JSON.stringify(S.budget);
-    document.querySelectorAll('[data-act="budget-save"],[data-act="budget-discard"]').forEach(b => b.disabled = !dirty);
-    const inc = sum(S.budgetDraft.incomes, i => i.monthly), out = sum(S.budgetDraft.items, i => i.amount);
-    $('#b-in').textContent = money(inc, true); $('#b-out').textContent = money(out, true);
-    const d = $('#b-diff'); d.textContent = money(inc - out, true); d.className = 'val ' + (inc - out >= 0 ? 'pos' : 'neg');
-    // live group subtotals
-    for (const g of groupOrder(S.budgetDraft)) {
-      const v = sum(S.budgetDraft.items.filter(i => i.group === g), i => i.amount);
-      const set = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-      set('b-gt-' + g, money(v)); set('b-g-' + g, money(v, true)); set('b-gp-' + g, inc ? (v / inc * 100).toFixed(0) + '% of income' : '');
-    }
-    const lo = $('#b-left'); if (lo) { lo.textContent = money(inc - out, true); lo.className = 'val ' + (inc - out >= 0 ? 'pos' : 'neg'); }
-  } else if (t.id === 'f-q') { S.txFilter.q = t.value; render(); }
-  else if (t.id === 'home-q') { S.homeQ = t.value; render(); }
+  if (t.id === 'home-q') { S.homeQ = t.value; render(); }
 });
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.dataset.bi) {
-    if (t.dataset.f === 'group' && S.budgetDraft) { S.budgetDraft[t.dataset.bi][Number(t.dataset.n)].group = t.value; t.blur(); render(); }
-    return;
-  } // moving a line to another group redraws the sections
-  if (t.id === 'f-month') { S.txFilter.month = t.value; render(); }
-  else if (t.id === 'f-source') { S.txFilter.source = t.value; render(); }
-  else if (t.dataset.act === 'recat') {
-    const k = t.dataset.m, m = clone(S.months[k]); if (!m) return;
-    const tx = m.items.find(x => x.id === t.dataset.id); if (!tx) return;
-    tx.cat = t.value;
-    const it = items().find(i => i.name === t.value);
-    if (it && tx.amount < 0) tx.bid = it.id; else delete tx.bid;
-    S.months[k] = m; t.blur(); render();
-    try { await saveMonth(k); } catch {}
-  } else if (t.dataset.act === 'pol-f') {
+  if (t.dataset.act === 'pol-f') {
     const ins = clone(S.insurance) || {}; const row = (ins[t.dataset.key] || [])[Number(t.dataset.idx)]; if (!row) return;
     const f = t.dataset.f; let val = t.value.trim();
     if (f === 'start' && !val) { t.value = row.start; return; }
