@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-HaKqqSmbSzx9CLFyTgWqEW7Vfkt9ESED4qbh9ITrtmU='; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Signing in</title>
+</head>
+<body>
+<!-- Microsoft returns here after sign-in. This hands the result back to the dashboard, then goes back to it. -->
+<script src="msal-redirect-bridge-5.31.0.min.js" integrity="sha384-WvPFxVaFTrbWoc/ZzOJjq5s4sM5qjzRBvr8aqxIAa0fqhfNx9HGDZ502g2lZvy2f"></script>
+<script>msalRedirectBridge.broadcastResponseToMainFrame().catch(function(){if(window===window.top)location.replace('./');});</script>
+</body>
+</html>

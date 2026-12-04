@@ -2,6 +2,9 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
+<!-- Security policy: scripts only from this site; data may only be sent to Microsoft sign-in, Microsoft Graph and OneDrive -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.sharepoint.com https://*.livefilestore.com; frame-src 'self' https://login.microsoftonline.com https://login.live.com; object-src 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -9,7 +12,8 @@
 <meta name="theme-color" content="#F2F5F3">
 <meta name="robots" content="noindex">
 <title>Household Finances</title>
-<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
+<!-- Microsoft sign-in library v5.31.0, stored on this site (MIT licence: msal-LICENSE.txt). The integrity hash stops the browser running it if the file is ever altered. -->
+<script src="msal-browser-5.31.0.min.js" integrity="sha384-xT5vajFtmXcn6l4eyUqn/G1KaYh2iGKZ8kqOrffv7fgl/S+FPMfxC79ylu0c0/aW"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap">
 <style>
@@ -1688,7 +1692,8 @@ async function boot() {
     S.mode = 'local'; loadLocal(); S.loadedFin = S.loadedMonths = true; render(); return;
   }
   G.msal = new msal.PublicClientApplication({
-    auth: { clientId: CONFIG.clientId, authority: CONFIG.authority, redirectUri: location.origin + location.pathname },
+    // Microsoft returns to redirect.html (the sign-in "bridge"), which hands the result back to this page
+    auth: { clientId: CONFIG.clientId, authority: CONFIG.authority, redirectUri: location.origin + location.pathname.replace(/[^/]*$/, '') + 'redirect.html' },
     cache: { cacheLocation: 'localStorage' }
   });
   try { if (G.msal.initialize) await G.msal.initialize(); const res = await G.msal.handleRedirectPromise(); G.account = (res && res.account) || G.msal.getAllAccounts()[0] || null; }
