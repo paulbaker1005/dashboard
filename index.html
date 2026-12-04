@@ -1692,8 +1692,10 @@ async function boot() {
     S.mode = 'local'; loadLocal(); S.loadedFin = S.loadedMonths = true; render(); return;
   }
   G.msal = new msal.PublicClientApplication({
-    // Microsoft returns to redirect.html (the sign-in "bridge"), which hands the result back to this page
-    auth: { clientId: CONFIG.clientId, authority: CONFIG.authority, redirectUri: location.origin + location.pathname.replace(/[^/]*$/, '') + 'redirect.html' },
+    // Microsoft returns to this page after sign-in. To use the v5 sign-in "bridge" instead, register
+    // https://paulbaker1005.github.io/dashboard/redirect.html as an SPA redirect URI in Azure, then set
+    // redirectUri to: location.origin + location.pathname.replace(/[^/]*$/, '') + 'redirect.html'
+    auth: { clientId: CONFIG.clientId, authority: CONFIG.authority, redirectUri: location.origin + location.pathname },
     cache: { cacheLocation: 'localStorage' }
   });
   try { if (G.msal.initialize) await G.msal.initialize(); const res = await G.msal.handleRedirectPromise(); G.account = (res && res.account) || G.msal.getAllAccounts()[0] || null; }
