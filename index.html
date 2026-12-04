@@ -254,6 +254,14 @@ td input.n{text-align:right;width:90px}
 .mort .files{margin-top:12px}
 @media (max-width:1000px){.mort-grid{grid-template-columns:1fr 1fr}}
 .mort-h{flex-wrap:wrap}
+.loans{display:flex;flex-direction:column;gap:14px;margin-top:16px}
+.loan{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--surface)}
+.loan .mort-name{font-size:16px}
+.loan .mort-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:640px){.loan .mort-grid{grid-template-columns:1fr}.loan{padding:12px 10px}}
+.pf select{width:100%;min-width:0;text-align:right;text-align-last:right;border:1px solid transparent;background:transparent;border-radius:7px;padding:5px 7px;color:var(--fg);font:inherit;font-weight:600}
+.pf select:hover{border-color:var(--line)}
+.pf select:focus{border-color:var(--accent);background:var(--surface)}
 .mort-out{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 32px;margin-top:16px}
 @media (max-width:860px){.mort-out{grid-template-columns:1fr}}
 .mbar.over i{background:var(--bad)}
@@ -1025,6 +1033,9 @@ function renewals() {
   const morts = (S.mortgages && S.mortgages.items) || [];
   for (const m of morts) if (m.rateExpiry && daysUntil(m.rateExpiry) >= -30)
     out.push({ rid: 'mort:' + m.id, label: morts.length > 1 ? `Rate ends · ${m.name || 'Mortgage'}` : 'Mortgage rate ends', detail: m.rateName || 'Mortgage rate', date: m.rateExpiry, days: daysUntil(m.rateExpiry), kind: 'mortgage' });
+  const props = (S.mortgages && S.mortgages.properties) || [];
+  for (const pr of props) if (pr.epcExpiry && daysUntil(pr.epcExpiry) >= -30)
+    out.push({ rid: 'epc:' + pr.id, label: props.length > 1 ? `EPC · ${pr.name || 'Property'}` : 'EPC expires', detail: 'Energy certificate', date: pr.epcExpiry, days: daysUntil(pr.epcExpiry), kind: 'mortgage' });
   return out.sort((a, b) => a.days - b.days);
 }
 function dueAction(r) {
@@ -1169,8 +1180,12 @@ function fileOwner(t) {
     return { obj: r, doc: 'home', data: h, label: kind === 'item' ? (r.name || 'Item') : `Boiler service ${r.date || ''}`.trim() };
   }
   if (kind === 'mort') {
-    const mo = clone(S.mortgages) || {}; const r = (mo.items || []).find(x => x.id === a); if (!r) return null;
+    const mo = mortDoc(); const r = mo.items.find(x => x.id === a); if (!r) return null;
     return { obj: r, doc: 'mortgages', data: mo, label: r.name || 'Mortgage' };
+  }
+  if (kind === 'prop') {
+    const mo = mortDoc(); const r = mo.properties.find(x => x.id === a); if (!r) return null;
+    return { obj: r, doc: 'mortgages', data: mo, label: r.name || 'Property' };
   }
   if (kind === 'note') {
     const h = clone(S.home) || {}; const r = (h.notes || []).find(x => x.id === a); if (!r) return null;
@@ -1338,6 +1353,65 @@ function mortCalc(m) {
     erc: Number(m.ercPct) && m.rateExpiry && daysUntil(m.rateExpiry) > 0 ? now * Number(m.ercPct) / 100 : null };
 }
 const mortList = () => (S.mortgages && S.mortgages.items) || [];
+// properties hold one or more loans. Older data had loans only: they all go onto one property, "Home",
+// which takes the property value entered on the first loan that had one. Same answer every time, so it's safe to read.
+function mortDoc() {
+  const mo = clone(S.mortgages) || {}; mo.items = mo.items || []; mo.properties = mo.properties || [];
+  if (!mo.properties.length && mo.items.length) {
+    const src = mo.items.find(x => x.propertyValue) || {};
+    mo.properties.push({ id: 'home', name: 'Home', value: src.propertyValue ?? null, valuedOn: src.valuedOn ?? null });
+  }
+  for (const m of mo.items) if (!mo.properties.some(x => x.id === m.propertyId)) m.propertyId = mo.properties[0].id;
+  return mo;
+}
+const loanBalAt = (m, iso) => !m.start ? 0 : monthsBetween(m.start, iso) < 0 ? (Number(m.opening) || 0) : mortRun(m, true).at(monthsBetween(m.start, iso));
+const ltvBand = ltv => ltv == null ? null : [95, 90, 85, 80, 75, 70, 65, 60].find(x => x < ltv - 1e-9);
+function epcChip(iso) {
+  if (!iso) return null;
+  const d = daysUntil(iso);
+  return d < 0 ? ['Expired', 'bad'] : d <= 180 ? [`Expires in ${d} days`, 'warn'] : [`Valid for ${yrsMths(monthsBetween(todayISO(), iso))}`, 'good'];
+}
+function propCard(p, loans, props) {
+  const did = 'prop:' + p.id, armed = S.armedDelete === did, V = Number(p.value) || 0;
+  const cs = loans.map(m => ({ m, c: mortCalc(m) }));
+  const owed = sum(cs, x => x.c.now), ltv = V && loans.length ? owed / V * 100 : null, band = ltvBand(ltv);
+  const nxt = loans.filter(m => m.rateExpiry && daysUntil(m.rateExpiry) >= 0).sort((a, b) => a.rateExpiry.localeCompare(b.rateExpiry))[0];
+  const ltvNext = V && nxt ? sum(loans, m => loanBalAt(m, nxt.rateExpiry)) / V * 100 : null;
+  const ec = epcChip(p.epcExpiry);
+  const f = (k, label, o = {}) => `<label class="pf"><span>${esc(label)}</span><input ${o.type === 'date' ? 'type="date"' : o.type === 'text' ? `type="text" maxlength="40" ${o.mono ? 'class="mono-in"' : ''}` : 'type="number" inputmode="decimal" min="0" step="1"'}
+    data-act="prop-f" data-id="${esc(p.id)}" data-f="${k}" value="${esc(p[k] == null ? '' : p[k])}" placeholder="${esc(o.ph || '—')}"></label>`;
+  const sel = (k, label, opts) => `<label class="pf"><span>${esc(label)}</span><select data-act="prop-f" data-id="${esc(p.id)}" data-f="${k}"><option value="">—</option>${opts.map(o => `<option${p[k] === o ? ' selected' : ''}>${o}</option>`).join('')}</select></label>`;
+  const row = (a, b, cls = '') => `<div class="ms-row"><span>${esc(a)}</span><b class="${cls}">${b}</b></div>`;
+  return `<section class="panel prop">
+    <div class="mort-h"><input class="mort-name" data-act="prop-f" data-id="${esc(p.id)}" data-f="name" value="${esc(p.name || '')}" maxlength="40" placeholder="Property name" aria-label="Property name">
+      <button class="btn small" data-act="mort-add" data-pid="${esc(p.id)}">Add loan</button>
+      <button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-prop" data-id="${esc(p.id)}" data-did="${esc(did)}" aria-label="Delete ${esc(p.name || 'this property')}" title="Delete property">${armed ? 'Delete?' : TRASH}</button></div>
+    <div class="mort-grid">
+      <div class="pcard"><span class="ic-h">Value</span>
+        ${f('value', 'Property value £')}
+        ${f('valuedOn', 'Valued on', { type: 'date' })}
+        ${ltv != null ? `<div class="ltv"><div class="ltv-big">${ltv.toFixed(1)}%</div><span class="mort-note">loan to value today${loans.length === 2 ? ', both loans together' : loans.length > 2 ? `, all ${loans.length} loans together` : ''}</span>
+          <div class="mort-note">${band ? `${esc(money(owed - V * band / 100, true))} more off the balance to reach ${band}%` : 'Under 60%: usually the best rates are open to you'}${ltvNext != null ? `. ${ltvNext.toFixed(1)}% when the next rate ends (${esc(fmtDate(nxt.rateExpiry))})` : ''}.</div></div>`
+          : `<p class="mort-note">${V ? 'Add a loan to see your loan to value.' : 'Add the property value to see your loan to value. It decides which rates you can get when you move to a new deal.'}</p>`}
+      </div>
+      <div class="pcard"><span class="ic-h">EPC &amp; council tax</span>
+        ${sel('epc', 'EPC rating', ['A', 'B', 'C', 'D', 'E', 'F', 'G'])}
+        ${f('epcExpiry', 'EPC expires', { type: 'date' })}
+        ${ec ? `<div class="mort-chip"><span class="chip ${ec[1]}">${esc(ec[0])}</span></div>` : ''}
+        ${sel('councilBand', 'Council tax band', ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'])}
+        ${f('councilAccount', 'Council tax account no.', { type: 'text', mono: 1 })}
+      </div>
+      <div class="mort-stats"><span class="ic-h">${loans.length === 2 ? 'Both loans' : loans.length > 2 ? `All ${loans.length} loans` : 'Loans'} on this property</span>
+        ${row('Owed today (estimate)', loans.length ? esc(money(owed, true)) : '—')}
+        ${row('Equity', V ? esc(money(V - owed, true)) : '—', V && V - owed >= 0 ? 'pos' : '')}
+        ${row('Monthly payments', loans.length ? esc(money(sum(cs, x => x.c.M), true)) : '—')}
+        ${row('Next rate ends', nxt ? `${esc(fmtDate(nxt.rateExpiry))} · ${esc(nxt.name || 'Loan')}` : '—')}
+      </div>
+    </div>
+    ${filesHtml('prop|' + p.id, p.files)}
+    <div class="loans">${loans.length ? loans.map(m => mortCard(m, props)).join('') : '<div class="empty">No loans on this property yet. Press <b>Add loan</b>.</div>'}</div>
+  </section>`;
+}
 function rateChip(iso) {
   if (!iso) return ['No end date', ''];
   const d = daysUntil(iso);
@@ -1345,7 +1419,7 @@ function rateChip(iso) {
   if (d <= 180) return [`Ends in ${d} days: compare new deals`, 'warn'];
   return [`Ends in ${yrsMths(monthsBetween(todayISO(), iso))}`, 'good'];
 }
-function mortCard(m) {
+function mortCard(m, props = []) {
   const c = mortCalc(m), did = 'mort:' + m.id, armed = S.armedDelete === did, rc = rateChip(m.rateExpiry);
   const f = (k, label, o = {}) => `<label class="pf"><span>${esc(label)}</span><input ${o.type === 'date' ? 'type="date"' : o.type === 'text' ? `type="text" maxlength="40" ${o.mono ? 'class="mono-in"' : ''}` : `type="number" inputmode="decimal" min="0" step="${o.step || '0.01'}"`}
     data-act="mort-f" data-id="${esc(m.id)}" data-f="${k}" value="${esc(m[k] == null ? '' : m[k])}" placeholder="${esc(o.ph || '—')}"></label>`;
@@ -1354,13 +1428,14 @@ function mortCard(m) {
   const deals = (m.deals || []).slice().sort((x, y) => (y.start || '').localeCompare(x.start || ''));
   const trash = (act, key, label) => { const on = S.armedDelete === key; return `<button class="icon-btn ${on ? 'armed' : ''}" data-act="${act}" data-id="${esc(m.id)}" data-did="${esc(key)}" aria-label="${esc(label)}" title="Delete">${on ? 'Delete?' : TRASH}</button>`; };
   const allowPctUsed = c.allowance ? Math.min(100, c.usedYear / c.allowance * 100) : 0;
-  return `<section class="panel mort">
-    <div class="mort-h"><input class="mort-name" data-act="mort-f" data-id="${esc(m.id)}" data-f="name" value="${esc(m.name || '')}" maxlength="40" placeholder="Mortgage name" aria-label="Mortgage name">
+  return `<div class="loan mort">
+    <div class="mort-h"><input class="mort-name" data-act="mort-f" data-id="${esc(m.id)}" data-f="name" value="${esc(m.name || '')}" maxlength="40" placeholder="Loan name" aria-label="Loan name">
       <button class="btn small" data-act="deal-new" data-id="${esc(m.id)}" title="Moving to a new rate: the current deal goes into the history">New deal</button>
       <button class="btn small" data-act="stmt-open" data-id="${esc(m.id)}" title="Enter the balance from a statement so the estimates match it">Correct to statement</button>
       <button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-mort" data-id="${esc(m.id)}" data-did="${esc(did)}" aria-label="Delete ${esc(m.name || 'this mortgage')}" title="Delete mortgage">${armed ? 'Delete?' : TRASH}</button></div>
     <div class="mort-grid">
       <div class="pcard"><span class="ic-h">Mortgage</span>
+        ${props.length > 1 ? `<label class="pf"><span>Property</span><select data-act="mort-f" data-id="${esc(m.id)}" data-f="propertyId">${props.map(x => `<option value="${esc(x.id)}"${x.id === m.propertyId ? ' selected' : ''}>${esc(x.name || 'Property')}</option>`).join('')}</select></label>` : ''}
         ${f('lender', 'Lender', { type: 'text', ph: 'e.g. Nationwide' })}
         ${f('accountNo', 'Account no.', { type: 'text', mono: 1 })}
         ${f('start', 'Start date', { type: 'date' })}
@@ -1376,13 +1451,6 @@ function mortCard(m) {
         ${f('productFee', 'Product fee £')}
         ${f('ercPct', 'Early repayment charge %')}
         ${f('allowPct', 'Overpay allowance % a year', { ph: '10' })}
-      </div>
-      <div class="pcard"><span class="ic-h">Property</span>
-        ${f('propertyValue', 'Property value £', { step: '1' })}
-        ${f('valuedOn', 'Valued on', { type: 'date' })}
-        ${c.ltv != null ? `<div class="ltv"><div class="ltv-big">${c.ltv.toFixed(1)}%</div><span class="mort-note">loan to value today</span>
-          <div class="mort-note">${c.band ? `${esc(money(c.toBand, true))} more off the balance to reach ${c.band}%` : 'Under 60%: usually the best rates are open to you'}${c.ltvEnd != null ? `. ${c.ltvEnd.toFixed(1)}% when the rate ends` : ''}.</div></div>`
-          : '<p class="mort-note">Add the property value to see your loan to value. It decides which rates you can get when you move to a new deal.</p>'}
       </div>
     </div>
     ${c.ready ? `<div class="mort-out">
@@ -1429,23 +1497,23 @@ function mortCard(m) {
         </tbody></table></div>` : '<div class="empty">No earlier deals yet. When you move to a new rate, press <b>New deal</b> and the current one is kept here.</div>'}
       </div></div>
     ${filesHtml('mort|' + m.id, m.files)}
-  </section>`;
+  </div>`;
 }
 function viewMortgage() {
-  const list = (S.mortgages && S.mortgages.items) || [];
+  const mo = mortDoc(), list = mo.items, props = mo.properties;
   const cs = list.map(m => ({ m, c: mortCalc(m) }));
   const nxt = cs.filter(x => x.m.rateExpiry && daysUntil(x.m.rateExpiry) >= 0).sort((a, b) => a.m.rateExpiry.localeCompare(b.m.rateExpiry))[0];
-  const totP = sum(cs, x => x.c.P), totNow = sum(cs, x => x.c.now);
-  let h = `<div class="monthbar"><h2>Mortgage</h2><button class="btn small" data-act="mort-add" style="margin-left:auto">Add mortgage</button></div>`;
-  if (!list.length) return h + '<div class="empty">No mortgage recorded yet. Press <b>Add mortgage</b> and fill in the start date, opening balance, rate and monthly payment. The page works out what you owe today and what you\'ll owe when the rate ends.</div>';
-  h += `<section class="kpis" aria-label="Mortgage summary">
-    <div class="kpi hero"><span class="lab">Owed today (estimate)</span><span class="val">${esc(money(totNow, true))}</span><span class="sub">${list.length > 1 ? `${list.length} mortgages` : esc(list[0].name || 'Mortgage')}</span></div>
-    <div class="kpi"><span class="lab">Paid off</span><span class="val">${totP ? ((totP - totNow) / totP * 100).toFixed(0) + '%' : '—'}</span><span class="sub">${esc(money(totP - totNow, true))} of ${esc(money(totP, true))}</span></div>
+  const totP = sum(cs, x => x.c.P), totNow = sum(cs, x => x.c.now), totV = sum(props, x => x.value);
+  let h = `<div class="monthbar"><h2>Property &amp; mortgages</h2><button class="btn small" data-act="prop-add" style="margin-left:auto">Add property</button></div>`;
+  if (!props.length) return h + '<div class="empty">Nothing recorded yet. Press <b>Add property</b>, then <b>Add loan</b> for each mortgage or loan on it. The page works out what you owe, your loan to value and what you\'ll owe when each rate ends.</div>';
+  if (list.length) h += `<section class="kpis" aria-label="Mortgage summary">
+    <div class="kpi hero"><span class="lab">Owed today (estimate)</span><span class="val">${esc(money(totNow, true))}</span><span class="sub">${list.length > 1 ? `${list.length} loans` : esc(list[0].name || 'Mortgage')}</span></div>
+    <div class="kpi"><span class="lab">${totV ? 'Equity' : 'Paid off'}</span><span class="val">${totV ? esc(money(totV - totNow, true)) : totP ? ((totP - totNow) / totP * 100).toFixed(0) + '%' : '—'}</span><span class="sub">${totV ? `${((totV - totNow) / totV * 100).toFixed(0)}% of ${esc(money(totV, true))}` : `${esc(money(totP - totNow, true))} of ${esc(money(totP, true))}`}</span></div>
     <div class="kpi"><span class="lab">Monthly payments</span><span class="val">${esc(money(sum(cs, x => x.c.M), true))}</span><span class="sub">${esc(money(sum(cs, x => x.c.interest), true))} of it interest this month</span></div>
-    <div class="kpi"><span class="lab">Rate ends next</span><span class="val">${nxt ? esc(fmtDate(nxt.m.rateExpiry, { day: 'numeric', month: 'short', year: '2-digit' })) : '—'}</span><span class="sub">${nxt ? `<em class="chip ${rateChip(nxt.m.rateExpiry)[1]}" style="font-style:normal">${esc(nxt.m.rateName || nxt.m.name || 'Rate')}</em>` : 'No end date set'}</span></div>
+    <div class="kpi"><span class="lab">Rate ends next</span><span class="val">${nxt ? esc(fmtDate(nxt.m.rateExpiry, { day: 'numeric', month: 'short', year: '2-digit' })) : '—'}</span><span class="sub">${nxt ? `<em class="chip ${rateChip(nxt.m.rateExpiry)[1]}" style="font-style:normal">${esc(nxt.m.name || nxt.m.rateName || 'Rate')}</em>` : 'No end date set'}</span></div>
   </section>`;
-  h += list.map(mortCard).join('');
-  h += '<p class="hint">Estimates assume today\'s rate and payment from the start date onwards. When you get a statement or move to a new deal, change the start date and opening balance to match it, and the estimates carry on from there.</p>';
+  h += props.map(p => propCard(p, list.filter(m => m.propertyId === p.id), props)).join('');
+  h += '<p class="hint">Estimates assume each loan\'s current rate and payment from its start date onwards. When you get a statement or move to a new deal, use <b>Correct to statement</b> or <b>New deal</b> and the estimates carry on from there.</p>';
   return h;
 }
 
@@ -1535,7 +1603,7 @@ $('#deal-start').addEventListener('input', dealBal);
 $('#deal-bal').addEventListener('input', () => { if (dealCtx) dealCtx.balEdited = true; });
 $('#deal-form').addEventListener('submit', async e => {
   e.preventDefault(); if (!dealCtx) return;
-  const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === dealCtx.id); if (!m) return;
+  const mo = mortDoc(); const m = (mo.items || []).find(x => x.id === dealCtx.id); if (!m) return;
   const start = $('#deal-start').value, end = mortEnd(m);
   m.deals = (m.deals || []).concat({ id: uid(), rateName: m.rateName || null, rate: m.rate ?? null, start: m.start || null, ended: start, rateExpiry: m.rateExpiry || null,
     opening: m.opening ?? null, monthly: m.monthly ?? null, productFee: m.productFee ?? null, ercPct: m.ercPct ?? null });
@@ -1553,7 +1621,7 @@ function openStmt(id) {
 }
 $('#stmt-form').addEventListener('submit', async e => {
   e.preventDefault(); if (!stmtCtx) return;
-  const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === stmtCtx.id); if (!m) return;
+  const mo = mortDoc(); const m = (mo.items || []).find(x => x.id === stmtCtx.id); if (!m) return;
   const d = $('#stmt-date').value, end = mortEnd(m);
   m.start = d; m.opening = numOrNull($('#stmt-bal').value); if (end) m.term = termTo(d, end);
   S.mortgages = mo; stmtCtx = null; closeSheets(); render();
@@ -1563,7 +1631,7 @@ document.addEventListener('submit', async e => {
   const f = e.target; if (!f.dataset || f.dataset.act !== 'over-add') return;
   e.preventDefault();
   const amt = Number(f.elements.amount.value); if (!(amt > 0)) return;
-  const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === f.dataset.id); if (!m) return;
+  const mo = mortDoc(); const m = (mo.items || []).find(x => x.id === f.dataset.id); if (!m) return;
   m.overpayments = (m.overpayments || []).concat({ id: uid(), date: f.elements.date.value || todayISO(), amount: Math.round(amt * 100) / 100, note: f.elements.note.value.trim() });
   S.mortgages = mo; render();
   const c = mortCalc(m);
@@ -2080,7 +2148,7 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
-  const DELS = ['del-pol', 'del-tri', 'del-note', 'del-mort', 'del-over', 'del-deal'];
+  const DELS = ['del-pol', 'del-tri', 'del-note', 'del-mort', 'del-over', 'del-deal', 'del-prop'];
   if (S.armedDelete && !(DELS.includes(act) && [el.dataset.id, el.dataset.did].includes(S.armedDelete))) {
     const was = S.armedDelete; S.armedDelete = null;
     if (!DELS.includes(act) && was) render();
@@ -2088,11 +2156,28 @@ document.addEventListener('click', async e => {
   if (act === 'go') {
     location.hash = '#' + el.dataset.r;
   } else if (act === 'mort-add') {
-    const mo = clone(S.mortgages) || { items: [] }; mo.items = mo.items || [];
-    const m = { id: uid(), name: mo.items.length ? `Mortgage ${mo.items.length + 1}` : 'Mortgage', start: todayISO(), term: 25 };
+    const mo = mortDoc();
+    if (!mo.properties.length) mo.properties.push({ id: uid(), name: 'Home' });
+    const pid = mo.properties.some(x => x.id === el.dataset.pid) ? el.dataset.pid : mo.properties[0].id;
+    const n = mo.items.filter(x => x.propertyId === pid).length;
+    const m = { id: uid(), propertyId: pid, name: n ? `Loan ${n + 1}` : 'Mortgage', start: todayISO(), term: 25 };
     mo.items.push(m); S.mortgages = mo; render();
     const nm = document.querySelector(`.mort-name[data-id="${m.id}"]`); if (nm) { nm.focus(); nm.select(); }
     try { await saveFin('mortgages'); toast('Mortgage added. Fill in its details.'); } catch {}
+  } else if (act === 'prop-add') {
+    const mo = mortDoc(); const pr = { id: uid(), name: mo.properties.length ? `Property ${mo.properties.length + 1}` : 'Home' };
+    mo.properties.push(pr); S.mortgages = mo; render();
+    const nm = document.querySelector(`.mort-name[data-id="${pr.id}"]`); if (nm) { nm.focus(); nm.select(); }
+    try { await saveFin('mortgages'); toast('Property added. Give it a name, then add its loans.'); } catch {}
+  } else if (act === 'del-prop') {
+    const mo = mortDoc();
+    if (mo.items.some(x => x.propertyId === el.dataset.id)) { toast('Delete its loans first, or move them to another property.', true); return; }
+    const did = el.dataset.did;
+    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
+    S.armedDelete = null;
+    const pr = mo.properties.find(x => x.id === el.dataset.id);
+    mo.properties = mo.properties.filter(x => x.id !== el.dataset.id); S.mortgages = mo; render();
+    try { await saveFin('mortgages'); toast(pr && pr.files && pr.files.length ? 'Property deleted. Its files are still in OneDrive › Dashboard › Receipts.' : 'Property deleted.'); } catch {}
   } else if (act === 'deal-new') {
     openDeal(el.dataset.id);
   } else if (act === 'stmt-open') {
@@ -2101,7 +2186,7 @@ document.addEventListener('click', async e => {
     const did = el.dataset.did;
     if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
     S.armedDelete = null;
-    const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === el.dataset.id); if (!m) return;
+    const mo = mortDoc(); const m = (mo.items || []).find(x => x.id === el.dataset.id); if (!m) return;
     const key = act === 'del-over' ? 'overpayments' : 'deals';
     m[key] = (m[key] || []).filter(x => x.id !== el.dataset.oid); S.mortgages = mo; render();
     try { await saveFin('mortgages'); toast(act === 'del-over' ? 'Overpayment deleted.' : 'Deal removed from the history.'); } catch {}
@@ -2109,7 +2194,7 @@ document.addEventListener('click', async e => {
     const did = el.dataset.did;
     if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
     S.armedDelete = null;
-    const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === el.dataset.id);
+    const mo = mortDoc(); const m = (mo.items || []).find(x => x.id === el.dataset.id);
     mo.items = (mo.items || []).filter(x => x.id !== el.dataset.id); S.mortgages = mo; render();
     try { await saveFin('mortgages'); toast(m && m.files && m.files.length ? 'Mortgage deleted. Its files are still in OneDrive › Dashboard › Receipts.' : 'Mortgage deleted.'); } catch {}
   } else if (act === 'coll') {
@@ -2257,14 +2342,23 @@ document.addEventListener('change', async e => {
     S.insurance = ins; S.pendingRender = true;
     const names = { insurer: 'Insurer', start: 'Start date', premium: 'Premium', annual: 'Annual premium', excess: 'Excess', ncd: 'No-claims years', policy: 'Policy number' };
     try { await saveFin('insurance'); toast(`${names[f] || 'Policy'} saved.`); } catch {}
+  } else if (t.dataset.act === 'prop-f') {
+    const mo = mortDoc(); const pr = mo.properties.find(x => x.id === t.dataset.id); if (!pr) return;
+    const f = t.dataset.f; let v = t.value.trim();
+    if (f === 'name' && !v) { t.value = pr.name || 'Home'; return; }
+    if (f === 'value') v = v === '' ? null : Math.max(0, Number(v));
+    if (f === 'councilAccount') v = v.toUpperCase();
+    pr[f] = v === '' ? null : v; S.mortgages = mo; S.pendingRender = true;
+    const names = { name: 'Name', value: 'Property value', valuedOn: 'Valuation date', epc: 'EPC rating', epcExpiry: 'EPC expiry date', councilBand: 'Council tax band', councilAccount: 'Council tax account number' };
+    try { await saveFin('mortgages'); toast(`${names[f] || 'Property'} saved.`); } catch {}
   } else if (t.dataset.act === 'mort-f') {
-    const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === t.dataset.id); if (!m) return;
+    const mo = mortDoc(); const m = (mo.items || []).find(x => x.id === t.dataset.id); if (!m) return;
     const f = t.dataset.f; let v = t.value.trim();
     if (f === 'name' && !v) { t.value = m.name || 'Mortgage'; return; }
     if (['opening', 'monthly', 'rate', 'term', 'productFee', 'ercPct', 'allowPct', 'propertyValue'].includes(f)) v = v === '' ? null : Math.max(0, Number(v));
     if (f === 'accountNo') v = v.toUpperCase();
     m[f] = v === '' ? null : v; S.mortgages = mo; S.pendingRender = true;
-    const names = { name: 'Name', start: 'Start date', opening: 'Opening balance', term: 'Term', monthly: 'Monthly payment', rateName: 'Rate name', rate: 'Rate', rateExpiry: 'Rate end date', lender: 'Lender', accountNo: 'Account number', productFee: 'Product fee', ercPct: 'Early repayment charge', allowPct: 'Overpayment allowance', propertyValue: 'Property value', valuedOn: 'Valuation date' };
+    const names = { propertyId: 'Property', name: 'Name', start: 'Start date', opening: 'Opening balance', term: 'Term', monthly: 'Monthly payment', rateName: 'Rate name', rate: 'Rate', rateExpiry: 'Rate end date', lender: 'Lender', accountNo: 'Account number', productFee: 'Product fee', ercPct: 'Early repayment charge', allowPct: 'Overpayment allowance', propertyValue: 'Property value', valuedOn: 'Valuation date' };
     try { await saveFin('mortgages'); toast(`${names[f] || 'Mortgage'} saved.`); } catch {}
   } else if (t.dataset.act === 'note-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; const n = (h.notes || []).find(x => x.id === t.dataset.id); if (!n) return;
