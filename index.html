@@ -267,7 +267,7 @@ td input.n{text-align:right;width:90px}
 .loan-item.open .loan-row>svg:last-child{transform:none}
 .loan-ic{flex:none;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:7px;background:var(--accent-soft);color:var(--accent)}
 .loan-sum{min-width:0}
-.loan-sum .muted{color:var(--muted)}
+.loan-sum .muted,.ms-row .muted{color:var(--muted);font-weight:400}
 .loan-body{padding:4px 0 14px}
 .loan-body .loan{border:0;padding:0;background:transparent}
 .kpi-line{display:flex;align-items:center;gap:4px}
@@ -1487,7 +1487,8 @@ function mortCard(m, props = []) {
         <div class="mbar" role="img" aria-label="${c.paidPct.toFixed(0)}% paid off"><i style="width:${c.paidPct.toFixed(1)}%"></i></div>
         <div class="mort-note">${c.future ? `This deal starts on ${esc(fmtDate(m.start))}; the figures start from the balance carried over then.` : `${c.paidPct.toFixed(0)}% of ${esc(money(c.P, true))} paid off since ${esc(fmtDate(m.start))}`}</div>
         ${row('Balance when the rate ends', c.atExpiry != null ? esc(money(c.atExpiry, true)) : '—')}
-        ${row('Mortgage ends', c.end ? `${esc(fmtDate(c.end))} · ${esc(yrsMths(c.left))} left` : '—')}
+        ${row('Term remaining', c.end ? `${esc(yrsMths(c.left))} <span class="muted">of ${esc(yrsMths(Math.round(Number(m.term) * 12)))}</span>` : '—')}
+        ${row('Mortgage ends', c.end ? esc(fmtDate(c.end)) : '—')}
         ${row('This month', `${esc(money(c.interest))} interest · ${esc(money(c.capital))} off`)}
         ${row('Interest still to pay', c.intLeft != null ? `about ${esc(money(c.intLeft, true))}` : '—')}
         ${c.erc != null ? row('Early repayment charge now', `about ${esc(money(c.erc, true))}`, 'neg') : ''}
@@ -1553,7 +1554,7 @@ function viewMortgage() {
     <div class="coll-body">${list.length ? `<div class="loan-list">${cs.map(({ m, c }) => { const k = 'loan:' + m.id, open = isOpen(k); return `<div class="loan-item${open ? ' open' : ''}">
         <button type="button" class="loan-row" data-act="open-t" data-k="${esc(k)}" aria-expanded="${open}">
           <span class="loan-ic">${KEY_IC}</span>
-          <span class="loan-sum"><b>${esc(m.name || 'Loan')}:</b> ${esc(money(c.now, true))}${m.rate != null ? ` @ ${esc(m.rate)}%` : ''}${m.rateName ? ' ' + esc(m.rateName) : ''} <span class="muted">${esc(ends(m.rateExpiry))}</span></span>
+          <span class="loan-sum"><b>${esc(m.name || 'Loan')}:</b> ${esc(money(c.now, true))}${m.rate != null ? ` @ ${esc(m.rate)}%` : ''}${m.rateName ? ' ' + esc(m.rateName) : ''} <span class="muted">${esc(ends(m.rateExpiry))}${c.end && m.start ? ` · ${esc(yrsMths(c.left))} left` : ''}</span></span>
           ${CHEV}</button>
         ${open ? `<div class="loan-body">${mortCard(m, props)}</div>` : ''}</div>`; }).join('')}</div>`
       : '<div class="empty">No loans yet. Press <b>Add loan</b>.</div>'}</div>
