@@ -229,6 +229,32 @@ td input.n{text-align:right;width:90px}
 .drag-ghost{position:fixed;z-index:60;pointer-events:none;margin:0;box-shadow:0 16px 40px rgba(0,0,0,.4);opacity:.97;background:var(--surface);border-radius:12px;transform:rotate(.5deg)}
 .drop-marker{position:fixed;z-index:59;height:4px;border-radius:2px;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);pointer-events:none}
 .drag-src{opacity:.35}
+/* show / hide sections */
+.coll-h{font-size:15px;margin:0}
+.coll-h button{display:inline-flex;align-items:center;gap:7px;border:0;background:transparent;color:var(--fg);font:inherit;font-weight:inherit;padding:2px 6px 2px 0;border-radius:6px;cursor:pointer;text-align:left}
+.coll-h small{font-size:13px;font-weight:500;color:var(--muted)}
+.coll-h svg,.coll-ic svg{flex:none;color:var(--muted);transition:transform .15s}
+.coll-h button:hover svg,.coll-ic:hover svg{color:var(--fg)}
+.home-sec.collapsed>.panel-h .coll-h svg,.note-card.collapsed .coll-ic svg{transform:rotate(-90deg)}
+.collapsed>.coll-body{display:none}
+.home-sec.collapsed>.panel-h{margin-bottom:0}
+.home-sec.collapsed .home-search{display:none}
+.home-sec.collapsed .home-search+.btn{margin-left:auto}
+/* Other: named notes */
+.notes{display:flex;flex-direction:column;gap:10px}
+.note-card{background:var(--surface-2);border-radius:12px;padding:8px 10px 12px}
+.note-card.collapsed{padding-bottom:8px}
+.note-h{display:flex;align-items:center;gap:6px;min-width:0}
+.coll-ic{border:0;background:transparent;border-radius:6px;display:inline-grid;place-items:center;min-width:28px;min-height:28px;padding:4px;cursor:pointer}
+.note-name{flex:1;min-width:0;border:1px solid transparent;background:transparent;color:var(--fg);font:inherit;font-weight:600;font-size:14px;padding:5px 8px;border-radius:8px}
+.note-name:hover{border-color:var(--line)}
+.note-name:focus{border-color:var(--accent);background:var(--surface);outline:none}
+.note-meta{font-size:12px;color:var(--muted);white-space:nowrap}
+.note-card .coll-body{padding:0 4px 0 34px}
+.note-text{display:block;width:100%;box-sizing:border-box;margin-top:4px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:8px 10px;font:inherit;font-size:14px;line-height:1.5;resize:vertical}
+.note-text:focus{border-color:var(--accent);outline:none}
+.note-card .files{margin-top:8px}
+@media (max-width:860px){.note-card .coll-body{padding:0}}
 /* attached files */
 .files{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;min-width:0}
 .file-chip{display:inline-flex;align-items:center;max-width:100%;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:999px;font-size:12px}
@@ -1053,6 +1079,10 @@ function fileOwner(t) {
     const h = clone(S.home) || {}; const r = (h[kind === 'item' ? 'items' : 'services'] || []).find(x => x.id === a); if (!r) return null;
     return { obj: r, doc: 'home', data: h, label: kind === 'item' ? (r.name || 'Item') : `Boiler service ${r.date || ''}`.trim() };
   }
+  if (kind === 'note') {
+    const h = clone(S.home) || {}; const r = (h.notes || []).find(x => x.id === a); if (!r) return null;
+    return { obj: r, doc: 'home', data: h, label: r.name || 'Note' };
+  }
   if (kind === 'line') {
     const bud = clone(S.budget) || {}; const r = (bud.items || []).find(x => x.id === a); if (!r) return null;
     return { obj: r, doc: 'budget', data: bud, label: r.name || 'Payment' };
@@ -1223,6 +1253,35 @@ function warrantyChip(iso) {
   if (d <= 90) return [`Ends in ${d} days`, 'warn'];
   return ['Active', 'good'];
 }
+/* ---------- show / hide sections (remembered on each device) ---------- */
+const COLL_KEY = 'household-finances-collapsed';
+const CHEV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+function collapsedSet() { try { return JSON.parse(localStorage.getItem(COLL_KEY) || '{}') || {}; } catch { return {}; } }
+const isColl = k => !!collapsedSet()[k];
+const collCls = k => isColl(k) ? ' collapsed' : '';
+function setColl(k, on) { const c = collapsedSet(); if (on) c[k] = 1; else delete c[k]; try { localStorage.setItem(COLL_KEY, JSON.stringify(c)); } catch {} }
+// title is already HTML; meta is plain text shown beside it
+function collH(k, title, meta) {
+  const c = isColl(k);
+  return `<h3 class="coll-h"><button type="button" data-act="coll" data-k="${esc(k)}" aria-expanded="${!c}" title="${c ? 'Show' : 'Hide'} this section">${CHEV}<span>${title}</span>${meta ? `<small>${esc(meta)}</small>` : ''}</button></h3>`;
+}
+// Other: free-form sections, each with a name, notes and files
+function noteCard(n) {
+  const k = 'note:' + n.id, c = isColl(k), armed = S.armedDelete === k, nf = (n.files || []).length;
+  const meta = c ? [n.text ? 'Notes' : '', nf ? `${nf} file${nf === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') : '';
+  return `<div class="note-card${c ? ' collapsed' : ''}">
+    <div class="note-h">
+      <button type="button" class="coll-ic" data-act="coll" data-k="${esc(k)}" aria-expanded="${!c}" aria-label="${c ? 'Show' : 'Hide'} ${esc(n.name || 'this section')}" title="${c ? 'Show' : 'Hide'}">${CHEV}</button>
+      <input class="note-name" data-act="note-f" data-id="${esc(n.id)}" data-f="name" value="${esc(n.name || '')}" maxlength="60" placeholder="Section name" aria-label="Section name">
+      ${meta ? `<span class="note-meta">${esc(meta)}</span>` : ''}
+      <button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-note" data-id="${esc(n.id)}" data-did="${esc(k)}" aria-label="Delete ${esc(n.name || 'this section')}" title="Delete section">${armed ? 'Delete?' : TRASH}</button>
+    </div>
+    <div class="coll-body">
+      <textarea class="note-text" data-act="note-f" data-id="${esc(n.id)}" data-f="text" rows="${Math.min(30, Math.max(3, (n.text || '').split('\n').length + 1))}" maxlength="20000" aria-label="Notes for ${esc(n.name || 'this section')}"
+        placeholder="Anything worth keeping: phone numbers, account or customer references, meter readings, where things are kept.">${esc(n.text || '')}</textarea>
+      ${filesHtml('note|' + n.id, n.files)}
+    </div></div>`;
+}
 function viewHome() {
   const h = S.home || { items: [], services: [], boiler: {} };
   const items = h.items || [], services = (h.services || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -1244,10 +1303,10 @@ function viewHome() {
     <div class="kpi"><span class="lab">Boiler service due</span><span class="val">${next ? esc(fmtDate(next, { day: 'numeric', month: 'short' })) : '—'}</span><span class="sub"><em class="chip ${bchip[1]}" style="font-style:normal">${esc(bchip[0])}</em></span></div>
   </section>
 
-  <section class="panel home-sec"><div class="panel-h"><h3>Purchases &amp; warranties</h3>
+  <section class="panel home-sec${collCls('home-items')}"><div class="panel-h">${collH('home-items', 'Purchases &amp; warranties', `${items.length} item${items.length === 1 ? '' : 's'}`)}
       <input id="home-q" class="home-search" type="search" placeholder="Search items, serials, shops" value="${esc(S.homeQ || '')}" aria-label="Search purchases">
       <button class="btn small" data-act="item-edit" data-id="">Add item</button></div>
-    ${shown.length ? `<div class="tbl-wrap"><table class="hist items-t"><thead><tr><th>Item</th><th>Serial no.</th><th>Retailer</th><th>Purchased</th><th class="num">Price</th><th>Warranty</th><th>Expires</th><th></th></tr></thead><tbody>
+    <div class="coll-body">${shown.length ? `<div class="tbl-wrap"><table class="hist items-t"><thead><tr><th>Item</th><th>Serial no.</th><th>Retailer</th><th>Purchased</th><th class="num">Price</th><th>Warranty</th><th>Expires</th><th></th></tr></thead><tbody>
       ${shown.map(i => { const wc = warrantyChip(i.warrantyExpiry); return `<tr>
         <td><b>${esc(i.name)}</b>${i.brand || i.category ? `<small class="note-s">${esc([i.brand, i.category].filter(Boolean).join(' · '))}</small>` : ''}${rowFiles('item|' + i.id, i.files)}</td>
         <td class="mono">${esc(i.serial || '—')}</td>
@@ -1259,9 +1318,10 @@ function viewHome() {
         <td class="num nowrap">${clipBtn('item|' + i.id, i.name)}<button class="icon-btn" data-act="item-edit" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.name)}" title="Edit or delete">${PENCIL}</button></td></tr>`; }).join('')}
     </tbody></table></div>` : items.length ? '<div class="empty">No items match your search.</div>'
       : '<div class="empty">Nothing recorded yet. Press <b>Add item</b> for your first big purchase: the TV, washing machine, sofa or laptop. Keep the serial number and warranty date in one place.</div>'}
-  </section>
+  </div></section>
 
-  <section class="panel home-sec"><div class="panel-h"><h3>Boiler</h3><button class="btn small right" data-act="svc-edit" data-id="">Log a service</button></div>
+  <section class="panel home-sec${collCls('home-boiler')}"><div class="panel-h">${collH('home-boiler', 'Boiler', next ? `Next service ${fmtDate(next)}` : '')}<button class="btn small right" data-act="svc-edit" data-id="">Log a service</button></div>
+    <div class="coll-body">
     <div class="boiler-f">
       <label class="date-f"><span>Make &amp; model</span><input data-act="boiler-f" data-f="model" value="${esc(b.model || '')}" maxlength="60" placeholder="e.g. Worcester Greenstar 30i"></label>
       <label class="date-f"><span>Installed</span><input type="date" data-act="boiler-f" data-f="installed" value="${esc(b.installed || '')}"></label>
@@ -1274,6 +1334,11 @@ function viewHome() {
       ${services.map(s => `<tr><td class="nowrap">${esc(fmtDate(s.date))}</td><td>${esc(s.company || '—')}</td><td class="num nowrap">${s.cost != null && s.cost !== '' ? esc(money(s.cost)) : '—'}</td><td>${esc(s.notes || '')}${rowFiles('svc|' + s.id, s.files)}</td>
         <td class="num nowrap">${clipBtn('svc|' + s.id, 'the ' + fmtDate(s.date) + ' service')}<button class="icon-btn" data-act="svc-edit" data-id="${esc(s.id)}" aria-label="Edit service on ${esc(fmtDate(s.date))}" title="Edit or delete">${PENCIL}</button></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">No services logged yet. Press <b>Log a service</b> after the next one, and the next due date is worked out for you.</div>'}
+  </div></section>`;
+  const notes = h.notes || [];
+  out += `<section class="panel home-sec${collCls('home-other')}"><div class="panel-h">${collH('home-other', 'Other', notes.length ? `${notes.length} section${notes.length === 1 ? '' : 's'}` : '')}<button class="btn small right" data-act="note-add">Add section</button></div>
+    <div class="coll-body">${notes.length ? `<div class="notes">${notes.map(noteCard).join('')}</div>`
+      : '<div class="empty">Keep general information here, such as utility accounts, the alarm company, or where the stopcock is. Press <b>Add section</b>, give it a name, type your notes and attach any documents.</div>'}</div>
   </section>`;
   return out;
 }
@@ -1648,13 +1713,29 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showTheme)
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
-  if (el.tagName === 'SELECT' || el.tagName === 'INPUT') return;
-  const DELS = ['del-pol', 'del-tri'];
+  if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
+  const DELS = ['del-pol', 'del-tri', 'del-note'];
   if (S.armedDelete && !(DELS.includes(act) && [el.dataset.id, el.dataset.did].includes(S.armedDelete))) {
     const was = S.armedDelete; S.armedDelete = null;
     if (!DELS.includes(act) && was) render();
   }
-  if (act === 'file-attach') {
+  if (act === 'coll') {
+    setColl(el.dataset.k, el.getAttribute('aria-expanded') === 'true'); render();
+  } else if (act === 'note-add') {
+    const h = clone(S.home) || { items: [], services: [], boiler: {} }; h.notes = h.notes || [];
+    const n = { id: uid(), name: '', text: '' }; h.notes.push(n);
+    setColl('home-other', false); S.home = h; render();
+    const nm = document.querySelector(`.note-name[data-id="${n.id}"]`); if (nm) nm.focus();
+    try { await saveHome(); toast('Section added. Give it a name.'); } catch {}
+  } else if (act === 'del-note') {
+    const did = el.dataset.did;
+    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
+    S.armedDelete = null;
+    const h = clone(S.home) || {}; const n = (h.notes || []).find(x => x.id === el.dataset.id);
+    h.notes = (h.notes || []).filter(x => x.id !== el.dataset.id); setColl(did, false);
+    S.home = h; render();
+    try { await saveHome(); toast(n && n.files && n.files.length ? 'Section deleted. Its files are still in OneDrive › Dashboard › Receipts.' : 'Section deleted.'); } catch {}
+  } else if (act === 'file-attach') {
     startAttach(el.dataset.t);
   } else if (act === 'file-detach') {
     detachFile(el);
@@ -1769,6 +1850,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'home-q') { S.homeQ = t.value; render(); }
+  else if (t.classList.contains('note-text')) t.rows = Math.min(30, Math.max(3, t.value.split('\n').length + 1)); // grows as you type
 });
 document.addEventListener('change', async e => {
   const t = e.target;
@@ -1782,6 +1864,11 @@ document.addEventListener('change', async e => {
     S.insurance = ins; S.pendingRender = true;
     const names = { insurer: 'Insurer', start: 'Start date', premium: 'Premium', annual: 'Annual premium', excess: 'Excess', ncd: 'No-claims years', policy: 'Policy number' };
     try { await saveFin('insurance'); toast(`${names[f] || 'Policy'} saved.`); } catch {}
+  } else if (t.dataset.act === 'note-f') {
+    const h = clone(S.home) || { items: [], services: [], boiler: {} }; const n = (h.notes || []).find(x => x.id === t.dataset.id); if (!n) return;
+    const f = t.dataset.f; n[f] = f === 'name' ? t.value.trim() : t.value.replace(/\s+$/, '');
+    S.home = h; S.pendingRender = true;
+    try { await saveHome(); toast(f === 'name' ? 'Name saved.' : 'Notes saved.'); } catch {}
   } else if (t.dataset.act === 'boiler-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; h.boiler = h.boiler || {};
     const f = t.dataset.f; let v = t.value.trim();
