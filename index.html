@@ -317,6 +317,11 @@ td input.n{text-align:right;width:90px}
 .note-text{display:block;width:100%;box-sizing:border-box;margin-top:4px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:8px 10px;font:inherit;font-size:14px;line-height:1.5;resize:vertical}
 .note-text:focus{border-color:var(--accent);outline:none}
 .note-card .files{margin-top:8px}
+.note-fields{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:4px 0 6px}
+.note-fields .date-f{width:200px;max-width:100%}
+.note-xc{margin-bottom:9px}
+.note-card.flash{animation:flash 1.6s ease-out}
+@keyframes flash{0%,40%{box-shadow:0 0 0 2px var(--accent)}100%{box-shadow:0 0 0 2px transparent}}
 @media (max-width:860px){.note-card .coll-body{padding:0}}
 /* attached files */
 .files{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;min-width:0}
@@ -1049,6 +1054,8 @@ function renewals() {
   const morts = (S.mortgages && S.mortgages.items) || [];
   for (const m of morts) if (m.rateExpiry && daysUntil(m.rateExpiry) >= -30)
     out.push({ rid: 'mort:' + m.id, label: morts.length > 1 ? `Rate ends · ${m.name || 'Mortgage'}` : 'Mortgage rate ends', detail: m.rateName || 'Mortgage rate', date: m.rateExpiry, days: daysUntil(m.rateExpiry), kind: 'mortgage' });
+  for (const n of hm.notes || []) if (n.expiry && daysUntil(n.expiry) >= -30)
+    out.push({ rid: 'note:' + n.id, label: n.name || 'Other', detail: n.account || 'Expires', date: n.expiry, days: daysUntil(n.expiry), kind: 'note', noteId: n.id });
   const props = (S.mortgages && S.mortgages.properties) || [];
   for (const pr of props) if (pr.epcExpiry && daysUntil(pr.epcExpiry) >= -30)
     out.push({ rid: 'epc:' + pr.id, label: props.length > 1 ? `EPC · ${pr.name || 'Property'}` : 'EPC expires', detail: 'Energy certificate', date: pr.epcExpiry, days: daysUntil(pr.epcExpiry), kind: 'mortgage' });
@@ -1056,6 +1063,7 @@ function renewals() {
 }
 function dueAction(r) {
   if (r.kind === 'mortgage') return 'data-act="go" data-r="mortgage"';
+  if (r.kind === 'note') return `data-act="go-note" data-id="${esc(r.noteId)}"`;
   const act = r.itemId ? 'item-edit' : r.kind === 'boiler' ? 'svc-edit' : 'renew-edit';
   const attrs = r.itemId ? `data-id="${esc(r.itemId)}"` : r.kind === 'boiler' ? 'data-id=""' : r.vid ? `data-vid="${esc(r.vid)}" data-field="${esc(r.field)}"` : `data-key="${esc(r.key)}"`;
   return `data-act="${act}" ${attrs}`;
@@ -1730,17 +1738,28 @@ function collH(k, title, meta) {
   return `<h3 class="coll-h"><button type="button" data-act="coll" data-k="${esc(k)}" aria-expanded="${!c}" title="${c ? 'Show' : 'Hide'} this section">${CHEV}<span>${title}</span>${meta ? `<small>${esc(meta)}</small>` : ''}</button></h3>`;
 }
 // Other: free-form sections, each with a name, notes and files
+function noteExpChip(iso) {
+  if (!iso) return null;
+  const d = daysUntil(iso);
+  return d < 0 ? ['Expired', 'bad'] : d === 0 ? ['Expires today', 'bad'] : d < 45 ? [`Expires in ${d} day${d === 1 ? '' : 's'}`, 'warn'] : [`Expires ${fmtDate(iso)}`, ''];
+}
 function noteCard(n) {
   const k = 'note:' + n.id, c = isColl(k), armed = S.armedDelete === k, nf = (n.files || []).length;
   const meta = c ? [n.text ? 'Notes' : '', nf ? `${nf} file${nf === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') : '';
+  const xc = noteExpChip(n.expiry);
   return `<div class="note-card${c ? ' collapsed' : ''}">
     <div class="note-h">
       <button type="button" class="coll-ic" data-act="coll" data-k="${esc(k)}" aria-expanded="${!c}" aria-label="${c ? 'Show' : 'Hide'} ${esc(n.name || 'this section')}" title="${c ? 'Show' : 'Hide'}">${CHEV}</button>
       <input class="note-name" data-act="note-f" data-id="${esc(n.id)}" data-f="name" value="${esc(n.name || '')}" maxlength="60" placeholder="Section name" aria-label="Section name">
-      ${meta ? `<span class="note-meta">${esc(meta)}</span>` : ''}
+      ${meta ? `<span class="note-meta">${esc(meta)}</span>` : ''}${c && xc && xc[1] ? `<span class="chip ${xc[1]}">${esc(xc[0])}</span>` : ''}
       <button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-note" data-id="${esc(n.id)}" data-did="${esc(k)}" aria-label="Delete ${esc(n.name || 'this section')}" title="Delete section">${armed ? 'Delete?' : TRASH}</button>
     </div>
     <div class="coll-body">
+      <div class="note-fields">
+        <label class="date-f"><span>Account no.</span><input data-act="note-f" data-id="${esc(n.id)}" data-f="account" value="${esc(n.account || '')}" maxlength="60" placeholder="Optional" autocomplete="off"></label>
+        <label class="date-f"><span>Expires</span><input type="date" data-act="note-f" data-id="${esc(n.id)}" data-f="expiry" value="${esc(n.expiry || '')}"></label>
+        ${xc ? `<span class="chip ${xc[1]} note-xc">${esc(xc[0])}</span>` : ''}
+      </div>
       <textarea class="note-text" data-act="note-f" data-id="${esc(n.id)}" data-f="text" rows="${Math.min(30, Math.max(3, (n.text || '').split('\n').length + 1))}" maxlength="20000" aria-label="Notes for ${esc(n.name || 'this section')}"
         placeholder="Anything worth keeping: phone numbers, account or customer references, meter readings, where things are kept.">${esc(n.text || '')}</textarea>
       ${filesHtml('note|' + n.id, n.files)}
@@ -2196,6 +2215,10 @@ document.addEventListener('click', async e => {
     mo.items.push(m); S.mortgages = mo; render();
     const nm = document.querySelector(`.mort-name[data-id="${m.id}"]`); if (nm) { nm.focus(); nm.select(); }
     try { await saveFin('mortgages'); toast('Mortgage added. Fill in its details.'); } catch {}
+  } else if (act === 'go-note') {
+    const id = el.dataset.id; setColl('home-other', false); setColl('note:' + id, false);
+    if (location.hash !== '#home') location.hash = '#home'; else render();
+    setTimeout(() => { const nm = document.querySelector(`.note-name[data-id="${id}"]`); if (nm) { nm.closest('.note-card').scrollIntoView({ block: 'center' }); nm.closest('.note-card').classList.add('flash'); } }, 250);
   } else if (act === 'open-t') {
     setColl('open:' + el.dataset.k, el.getAttribute('aria-expanded') !== 'true'); render();
   } else if (act === 'val-edit') {
@@ -2401,9 +2424,9 @@ document.addEventListener('change', async e => {
     try { await saveFin('mortgages'); toast(`${names[f] || 'Mortgage'} saved.`); } catch {}
   } else if (t.dataset.act === 'note-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; const n = (h.notes || []).find(x => x.id === t.dataset.id); if (!n) return;
-    const f = t.dataset.f; n[f] = f === 'name' ? t.value.trim() : t.value.replace(/\s+$/, '');
+    const f = t.dataset.f; n[f] = f === 'text' ? t.value.replace(/\s+$/, '') : (t.value.trim() || null);
     S.home = h; S.pendingRender = true;
-    try { await saveHome(); toast(f === 'name' ? 'Name saved.' : 'Notes saved.'); } catch {}
+    try { await saveHome(); toast({ name: 'Name saved.', account: 'Account number saved.', expiry: 'Expiry date saved.' }[f] || 'Notes saved.'); } catch {}
   } else if (t.dataset.act === 'boiler-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; h.boiler = h.boiler || {};
     const f = t.dataset.f; let v = t.value.trim();
