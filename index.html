@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Security policy: scripts only from this site; data may only be sent to Microsoft sign-in, Microsoft Graph and OneDrive -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.sharepoint.com https://*.livefilestore.com; frame-src 'self' https://login.microsoftonline.com https://login.live.com; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.sharepoint.com https://*.livefilestore.com https://api.onedrive.com; frame-src 'self' https://login.microsoftonline.com https://login.live.com; object-src 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -229,6 +229,24 @@ td input.n{text-align:right;width:90px}
 .drag-ghost{position:fixed;z-index:60;pointer-events:none;margin:0;box-shadow:0 16px 40px rgba(0,0,0,.4);opacity:.97;background:var(--surface);border-radius:12px;transform:rotate(.5deg)}
 .drop-marker{position:fixed;z-index:59;height:4px;border-radius:2px;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);pointer-events:none}
 .drag-src{opacity:.35}
+/* attached files */
+.files{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;min-width:0}
+.file-chip{display:inline-flex;align-items:center;max-width:100%;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:999px;font-size:12px}
+.file-chip a{display:inline-flex;align-items:center;gap:5px;padding:3px 2px 3px 9px;color:var(--fg);text-decoration:none;min-width:0}
+.file-chip a svg{flex:none;color:var(--muted)}
+.file-chip a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
+.file-chip a:hover span{text-decoration:underline}
+.file-x{border:0;background:transparent;color:var(--muted);padding:2px 9px 2px 5px;font-size:15px;line-height:1;min-height:24px;border-radius:999px;cursor:pointer}
+.file-x:hover{color:var(--bad)}
+.file-x.armed{color:var(--bad);font-size:12px;font-weight:600}
+.file-add{display:inline-flex;align-items:center;gap:5px;border:1px dashed var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:3px 10px 3px 8px;font-size:12px;font-weight:500;cursor:pointer}
+.file-add svg{width:13px;height:13px}
+.file-add:hover{color:var(--fg);border-color:var(--muted)}
+.file-add:disabled{opacity:.7;cursor:progress}
+.clip-n{flex:none;display:inline-flex;align-items:center;gap:2px;color:var(--muted);border:0;background:transparent;padding:0 2px;font-size:11px;cursor:pointer;align-self:center}
+.clip-n svg{width:13px;height:13px}
+.clip-n:hover{color:var(--accent)}
+.flab{font-size:13px;font-weight:500;color:var(--muted)}
 /* colour-mode switch */
 .theme-btn{margin-left:8px;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:5px 11px 5px 9px;font-size:13px;font-weight:500;display:inline-flex;gap:6px;align-items:center;cursor:pointer}
 .theme-btn:hover{background:var(--surface-2)}
@@ -409,6 +427,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
   <span aria-hidden="true" id="backup-sep">·</span>
   <label class="link-btn" for="import-file">Restore a backup</label>
   <input id="import-file" type="file" accept=".json,application/json" hidden>
+  <input id="attach-file" type="file" accept="application/pdf,image/*,.heic,.doc,.docx,.xls,.xlsx,.txt" multiple hidden>
   <span aria-hidden="true" id="signout-sep" hidden>·</span>
   <button type="button" class="link-btn" data-act="signout" id="signout-btn" hidden>Sign out</button>
 </footer>
@@ -537,6 +556,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
     <div class="row2">
       <div class="field"><label for="line-day">Day it goes out (1–31)</label><input id="line-day" type="number" min="1" max="31" placeholder="No set day"></div>
     </div>
+    <div class="field"><span class="flab">Files</span><div id="line-files"></div></div>
     <div class="sheet-actions">
       <button type="button" class="btn ghost danger" id="line-del" data-act="line-del" style="margin-right:auto">Delete line</button>
       <button type="button" class="btn" data-act="close-sheet">Cancel</button>
@@ -831,7 +851,9 @@ function viewOverview() {
       led += `<div class="bill ${st.paid ? 'done' : ''}" data-sort-item="${esc(i.id)}">
         <button class="dh" data-drag="budget" aria-label="Move ${esc(i.name)}: drag, or use the up and down arrow keys" title="Drag to reorder">${GRIP}</button>
         <button class="tick ${st.paid ? 'on' : ''}" data-act="toggle-paid" data-id="${esc(i.id)}" aria-pressed="${st.paid}" aria-label="${st.paid ? 'Mark not paid' : 'Mark paid'}: ${esc(i.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${i.day ? `<small>${esc(ord(i.day))}</small>` : ''}</div>
+        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${i.day ? `<small>${esc(ord(i.day))}</small>` : ''}${i.files && i.files.length ? (i.files.length === 1
+          ? `<a class="clip-n" href="${esc(fileHref(i.files[0]))}" target="_blank" rel="noopener" title="Open ${esc(i.files[0].name)}" aria-label="Open ${esc(i.files[0].name)}">${CLIP}</a>`
+          : `<button class="clip-n" data-act="edit-line" data-id="${esc(i.id)}" title="${i.files.length} files attached" aria-label="${i.files.length} files attached to ${esc(i.name)}">${CLIP}<b>${i.files.length}</b></button>`) : ''}</div>
         <span class="amt">${esc(money(i.amount, Number.isInteger(i.amount)))}</span>
         <button class="icon-btn" data-act="edit-line" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.name)}" title="Edit or delete">${PENCIL}</button></div>`;
     }
@@ -943,6 +965,7 @@ function viewInsurance() {
       ${field(x, 'excess', 'Excess £', 'num')}
       ${field(x, 'ncd', 'No-claims years', 'int')}
       ${field(x, 'policy', 'Policy no.', 'text', 'class="mono-in"')}
+      ${filesHtml(`pol|${key}|${x.idx}`, x.r.files)}
     </div>`;
   };
   const renewDate = cur ? addYear(cur.r.start) : null;
@@ -1011,6 +1034,145 @@ function ovLayout() { // Overview boxes, top to bottom; drag the handles to reor
   return order;
 }
 const PENCIL = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>';
+/* ---------- attached files (receipts, schedules, warranty cards) saved in OneDrive › Dashboard › Receipts ---------- */
+const CLIP = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>';
+const DOCI = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/></svg>';
+const MAX_FILE = 100 * 1024 * 1024;
+const fileHref = f => /^https:\/\//.test(f.webUrl || '') ? f.webUrl : '#';
+const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// which record a file belongs to: pol|<tab>|<index>, item|<id>, svc|<id> or line|<id>. Returns a copy to change and save.
+function fileOwner(t) {
+  const [kind, a, b] = String(t).split('|');
+  if (kind === 'pol') {
+    const ins = clone(S.insurance) || {}; const r = (ins[a] || [])[Number(b)]; if (!r) return null;
+    const v = (ins.vehicles || []).find(x => x.policyKey === a);
+    const tab = v ? (v.owner || 'Car') : ((ins.tabNames && ins.tabNames.house) || 'House');
+    return { obj: r, doc: 'insurance', data: ins, label: [tab, 'insurance', r.insurer, (r.start || '').slice(0, 4)].filter(Boolean).join(' ') };
+  }
+  if (kind === 'item' || kind === 'svc') {
+    const h = clone(S.home) || {}; const r = (h[kind === 'item' ? 'items' : 'services'] || []).find(x => x.id === a); if (!r) return null;
+    return { obj: r, doc: 'home', data: h, label: kind === 'item' ? (r.name || 'Item') : `Boiler service ${r.date || ''}`.trim() };
+  }
+  if (kind === 'line') {
+    const bud = clone(S.budget) || {}; const r = (bud.items || []).find(x => x.id === a); if (!r) return null;
+    return { obj: r, doc: 'budget', data: bud, label: r.name || 'Payment' };
+  }
+  return null;
+}
+function fileChips(t, files) {
+  return (files || []).map(f => `<span class="file-chip"><a href="${esc(fileHref(f))}" target="_blank" rel="noopener" title="Open ${esc(f.name)}${f.size ? ' · ' + esc(fmtSize(f.size)) : ''}">${DOCI}<span>${esc(f.name)}</span></a><button type="button" class="file-x" data-act="file-detach" data-t="${esc(t)}" data-fid="${esc(f.id)}" aria-label="Remove ${esc(f.name)}" title="Remove file">×</button></span>`).join('');
+}
+const uploading = t => !!(S.uploading && S.uploading[t]);
+function filesHtml(t, files) {
+  const busy = uploading(t);
+  return `<div class="files">${fileChips(t, files)}<button type="button" class="file-add" data-act="file-attach" data-t="${esc(t)}" ${busy ? 'disabled' : ''}>${CLIP}<span>${busy ? 'Uploading…' : 'Attach'}</span></button></div>`;
+}
+// compact version for table rows: the paperclip button sits with the edit pencil, the files under the name
+const clipBtn = (t, name) => `<button class="icon-btn" data-act="file-attach" data-t="${esc(t)}" ${uploading(t) ? 'disabled' : ''} aria-label="Attach a file to ${esc(name)}" title="${uploading(t) ? 'Uploading…' : 'Attach a receipt or document'}">${uploading(t) ? '…' : CLIP}</button>`;
+const rowFiles = (t, files) => files && files.length ? `<div class="files">${fileChips(t, files)}</div>` : '';
+function lineFiles() {
+  const box = $('#line-files'); if (!box) return;
+  const it = lineCtx && lineCtx.id && items().find(i => i.id === lineCtx.id);
+  box.innerHTML = it ? filesHtml('line|' + it.id, it.files) : '<span class="muted" style="font-size:13px">Save the line first, then you can attach files to it.</span>';
+}
+function refreshFiles() { render(); if (!$('#line-sheet').hidden) lineFiles(); }
+
+// the Receipts folder sits next to the data file (so it also works for a shared Dashboard folder)
+async function receiptsFolder() {
+  if (G.receipts && G.receipts.for === G.itemId) return G.receipts;
+  const m = await gfetch(itemUrl()); if (!m.ok) throw { code: 'folder', status: m.status };
+  const p = (await m.json()).parentReference || {};
+  if (!p.driveId || !p.id) throw { code: 'folder' };
+  const base = `${GRAPH}/drives/${p.driveId}/items/${p.id}`;
+  let r = await gfetch(`${base}:/Receipts`);
+  if (r.status === 404) {
+    r = await gfetch(`${base}/children`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Receipts', folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) });
+    if (r.status === 409) r = await gfetch(`${base}:/Receipts`); // made a moment ago on another device
+  }
+  if (!r.ok) throw { code: 'folder', status: r.status };
+  const j = await r.json();
+  G.receipts = { for: G.itemId, driveId: (j.parentReference && j.parentReference.driveId) || p.driveId, id: j.id };
+  return G.receipts;
+}
+// names files after what they belong to, e.g. "Kona insurance LV 2026 - schedule.pdf"; phone photos get the date instead of "IMG_1234"
+function receiptName(file, label) {
+  const ext = ((file.name || '').match(/\.[A-Za-z0-9]{1,6}$/) || [''])[0];
+  const base = (file.name || '').slice(0, (file.name || '').length - ext.length);
+  const generic = !base || /^(image|img|photo|scan|document|file)[\s_-]*\d*$/i.test(base);
+  return ((label + (generic ? ' ' + todayISO() : ' - ' + base)).replace(/[\\/:*?"<>|#%{}~&]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Receipt') + ext.toLowerCase();
+}
+async function uploadFile(file, label) {
+  const f = await receiptsFolder();
+  const path = `${GRAPH}/drives/${f.driveId}/items/${f.id}:/${encodeURIComponent(receiptName(file, label))}:`;
+  let j = null;
+  if (file.size <= 4 * 1024 * 1024) {
+    const r = await gfetch(`${path}/content?@microsoft.graph.conflictBehavior=rename`, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+    if (!r.ok) throw { code: 'upload', status: r.status };
+    j = await r.json();
+  } else { // bigger files go up in pieces
+    const sr = await gfetch(`${path}/createUploadSession`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'rename' } }) });
+    if (!sr.ok) throw { code: 'upload', status: sr.status };
+    const { uploadUrl } = await sr.json();
+    const CH = 320 * 1024 * 20; // 6.25 MB: OneDrive needs pieces in multiples of 320 KB
+    for (let at = 0; at < file.size; at += CH) {
+      const end = Math.min(at + CH, file.size);
+      const r = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${at}-${end - 1}/${file.size}` }, body: file.slice(at, end) });
+      if (!r.ok) { fetch(uploadUrl, { method: 'DELETE' }).catch(() => {}); throw { code: 'upload', status: r.status }; }
+      if (r.status === 200 || r.status === 201) j = await r.json();
+    }
+    if (!j) throw { code: 'upload' };
+  }
+  return { id: j.id, driveId: (j.parentReference && j.parentReference.driveId) || f.driveId, name: j.name, webUrl: j.webUrl, size: j.size || file.size, added: todayISO() };
+}
+let attachTarget = null;
+function startAttach(t) {
+  if (S.mode !== 'graph') { toast('Sign in with Microsoft to attach files.', true); return; }
+  if (uploading(t)) return;
+  attachTarget = t; const inp = $('#attach-file'); inp.value = ''; inp.click();
+}
+$('#attach-file').addEventListener('change', async e => {
+  const files = [...(e.target.files || [])]; e.target.value = '';
+  const t = attachTarget; attachTarget = null;
+  if (!files.length || !t || !fileOwner(t)) return;
+  const big = files.find(f => f.size > MAX_FILE);
+  if (big) { toast(`${big.name} is over 100 MB, which is too big to attach.`, true); return; }
+  const label = fileOwner(t).label;
+  S.uploading = Object.assign({}, S.uploading, { [t]: true }); refreshFiles();
+  const done = []; let failed = null;
+  for (const f of files) {
+    setSync(`Uploading ${f.name}…`);
+    try { done.push(await uploadFile(f, label)); }
+    catch (err) { failed = { name: f.name, folder: err && err.code === 'folder' }; break; }
+  }
+  delete S.uploading[t];
+  if (failed) toast(failed.folder ? 'Couldn\'t open the Receipts folder in OneDrive. If someone shared this dashboard with you, ask them to share the whole Dashboard folder with you, not just the data file.'
+    : `Couldn't upload ${failed.name}. Check you're online and try again.`, true);
+  const o = done.length && fileOwner(t); // add to the latest copy, in case it changed during the upload
+  if (o) {
+    o.obj.files = (o.obj.files || []).concat(done); S[o.doc] = o.data; refreshFiles();
+    try { await saveFin(o.doc); if (!failed) toast(done.length === 1 ? `Attached ${done[0].name}.` : `Attached ${done.length} files.`); } catch {}
+  } else { setSync(S.mode === 'graph' ? 'Saved to OneDrive' : ''); refreshFiles(); }
+});
+// remove: tap ×, then tap again within 4 seconds. The file goes to the OneDrive Recycle Bin.
+async function detachFile(el) {
+  if (el.dataset.armed !== '1') {
+    el.dataset.armed = '1'; el.classList.add('armed'); el.textContent = 'Remove?';
+    setTimeout(() => { if (el.isConnected && el.dataset.armed === '1') { el.dataset.armed = ''; el.classList.remove('armed'); el.textContent = '×'; } }, 4000);
+    return;
+  }
+  const t = el.dataset.t, fid = el.dataset.fid;
+  const own = fileOwner(t); const f = own && (own.obj.files || []).find(x => x.id === fid); if (!f) return;
+  el.disabled = true; el.textContent = '…';
+  try {
+    const r = await gfetch(`${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
+    if (!r.ok && r.status !== 404) throw { status: r.status }; // already gone from OneDrive: just take it off here
+  } catch { el.disabled = false; el.dataset.armed = ''; el.classList.remove('armed'); el.textContent = '×'; toast('Couldn\'t remove it from OneDrive. Check you\'re online and try again.', true); return; }
+  const o = fileOwner(t); if (!o) return;
+  o.obj.files = (o.obj.files || []).filter(x => x.id !== fid); if (!o.obj.files.length) delete o.obj.files;
+  S[o.doc] = o.data; refreshFiles();
+  try { await saveFin(o.doc); toast(`Removed ${f.name}. It's in your OneDrive Recycle Bin if you need it back.`); } catch {}
+}
+
 const TRASH = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
 
 function viewPensions() {
@@ -1087,14 +1249,14 @@ function viewHome() {
       <button class="btn small" data-act="item-edit" data-id="">Add item</button></div>
     ${shown.length ? `<div class="tbl-wrap"><table class="hist items-t"><thead><tr><th>Item</th><th>Serial no.</th><th>Retailer</th><th>Purchased</th><th class="num">Price</th><th>Warranty</th><th>Expires</th><th></th></tr></thead><tbody>
       ${shown.map(i => { const wc = warrantyChip(i.warrantyExpiry); return `<tr>
-        <td><b>${esc(i.name)}</b>${i.brand || i.category ? `<small class="note-s">${esc([i.brand, i.category].filter(Boolean).join(' · '))}</small>` : ''}</td>
+        <td><b>${esc(i.name)}</b>${i.brand || i.category ? `<small class="note-s">${esc([i.brand, i.category].filter(Boolean).join(' · '))}</small>` : ''}${rowFiles('item|' + i.id, i.files)}</td>
         <td class="mono">${esc(i.serial || '—')}</td>
         <td>${esc(i.retailer || '—')}</td>
         <td class="nowrap">${i.purchased ? esc(fmtDate(i.purchased)) : '—'}</td>
         <td class="num nowrap">${i.price != null && i.price !== '' ? esc(money(i.price)) : '—'}</td>
         <td>${i.warrantyExpiry ? (i.registered ? '<span class="chip good">Registered</span>' : '<span class="chip warn">Not registered</span>') : '<span class="muted">—</span>'}</td>
         <td class="nowrap">${i.warrantyExpiry ? `${esc(fmtDate(i.warrantyExpiry))} <span class="chip ${wc[1]}">${esc(wc[0])}</span>` : '—'}</td>
-        <td class="num"><button class="icon-btn" data-act="item-edit" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.name)}" title="Edit or delete">${PENCIL}</button></td></tr>`; }).join('')}
+        <td class="num nowrap">${clipBtn('item|' + i.id, i.name)}<button class="icon-btn" data-act="item-edit" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.name)}" title="Edit or delete">${PENCIL}</button></td></tr>`; }).join('')}
     </tbody></table></div>` : items.length ? '<div class="empty">No items match your search.</div>'
       : '<div class="empty">Nothing recorded yet. Press <b>Add item</b> for your first big purchase: the TV, washing machine, sofa or laptop. Keep the serial number and warranty date in one place.</div>'}
   </section>
@@ -1109,8 +1271,8 @@ function viewHome() {
     </div>
     <div class="hist-h" style="margin-top:16px"><span>Service history</span><span class="muted">${services.length ? `${services.length} service${services.length === 1 ? '' : 's'} · ${esc(money(sum(services, s => s.cost)))} in total` : ''}</span></div>
     ${services.length ? `<div class="tbl-wrap"><table class="hist"><thead><tr><th>Date</th><th>Company / engineer</th><th class="num">Cost</th><th>Notes</th><th></th></tr></thead><tbody>
-      ${services.map(s => `<tr><td class="nowrap">${esc(fmtDate(s.date))}</td><td>${esc(s.company || '—')}</td><td class="num nowrap">${s.cost != null && s.cost !== '' ? esc(money(s.cost)) : '—'}</td><td>${esc(s.notes || '')}</td>
-        <td class="num"><button class="icon-btn" data-act="svc-edit" data-id="${esc(s.id)}" aria-label="Edit service on ${esc(fmtDate(s.date))}" title="Edit or delete">${PENCIL}</button></td></tr>`).join('')}
+      ${services.map(s => `<tr><td class="nowrap">${esc(fmtDate(s.date))}</td><td>${esc(s.company || '—')}</td><td class="num nowrap">${s.cost != null && s.cost !== '' ? esc(money(s.cost)) : '—'}</td><td>${esc(s.notes || '')}${rowFiles('svc|' + s.id, s.files)}</td>
+        <td class="num nowrap">${clipBtn('svc|' + s.id, 'the ' + fmtDate(s.date) + ' service')}<button class="icon-btn" data-act="svc-edit" data-id="${esc(s.id)}" aria-label="Edit service on ${esc(fmtDate(s.date))}" title="Edit or delete">${PENCIL}</button></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">No services logged yet. Press <b>Log a service</b> after the next one, and the next due date is worked out for you.</div>'}
   </section>`;
   return out;
@@ -1243,6 +1405,7 @@ function openLine(id) {
   $('#line-amount').value = it ? it.amount : '';
   $('#line-day').value = it && it.day ? it.day : '';
   const del = $('#line-del'); del.hidden = !it; del.textContent = 'Delete line';
+  lineFiles();
   openSheet('line-sheet');
 }
 let incCtx = null;
@@ -1491,7 +1654,11 @@ document.addEventListener('click', async e => {
     const was = S.armedDelete; S.armedDelete = null;
     if (!DELS.includes(act) && was) render();
   }
-  if (act === 'theme') {
+  if (act === 'file-attach') {
+    startAttach(el.dataset.t);
+  } else if (act === 'file-detach') {
+    detachFile(el);
+  } else if (act === 'theme') {
     setTheme({ light: 'dark', dark: 'auto', auto: 'light' }[getTheme()]); // Light → Dark → Auto → Light
   } else if (act === 'item-edit') {
     openItem(el.dataset.id);
