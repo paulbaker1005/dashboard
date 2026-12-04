@@ -1055,7 +1055,7 @@ function renewals() {
   for (const m of morts) if (m.rateExpiry && daysUntil(m.rateExpiry) >= -30)
     out.push({ rid: 'mort:' + m.id, label: morts.length > 1 ? `Rate ends · ${m.name || 'Mortgage'}` : 'Mortgage rate ends', detail: m.rateName || 'Mortgage rate', date: m.rateExpiry, days: daysUntil(m.rateExpiry), kind: 'mortgage' });
   for (const n of hm.notes || []) if (n.expiry && daysUntil(n.expiry) >= -30)
-    out.push({ rid: 'note:' + n.id, label: n.name || 'Other', detail: n.account || 'Expires', date: n.expiry, days: daysUntil(n.expiry), kind: 'note', noteId: n.id });
+    out.push({ rid: 'note:' + n.id, label: n.name || 'Other', detail: [n.company, n.account].filter(Boolean).join(' · ') || 'Expires', date: n.expiry, days: daysUntil(n.expiry), kind: 'note', noteId: n.id });
   const props = (S.mortgages && S.mortgages.properties) || [];
   for (const pr of props) if (pr.epcExpiry && daysUntil(pr.epcExpiry) >= -30)
     out.push({ rid: 'epc:' + pr.id, label: props.length > 1 ? `EPC · ${pr.name || 'Property'}` : 'EPC expires', detail: 'Energy certificate', date: pr.epcExpiry, days: daysUntil(pr.epcExpiry), kind: 'mortgage' });
@@ -1745,7 +1745,7 @@ function noteExpChip(iso) {
 }
 function noteCard(n) {
   const k = 'note:' + n.id, c = isColl(k), armed = S.armedDelete === k, nf = (n.files || []).length;
-  const meta = c ? [n.text ? 'Notes' : '', nf ? `${nf} file${nf === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') : '';
+  const meta = c ? [n.company || '', n.text ? 'Notes' : '', nf ? `${nf} file${nf === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') : '';
   const xc = noteExpChip(n.expiry);
   return `<div class="note-card${c ? ' collapsed' : ''}">
     <div class="note-h">
@@ -1756,6 +1756,7 @@ function noteCard(n) {
     </div>
     <div class="coll-body">
       <div class="note-fields">
+        <label class="date-f"><span>Company</span><input data-act="note-f" data-id="${esc(n.id)}" data-f="company" value="${esc(n.company || '')}" maxlength="60" placeholder="e.g. TV Licensing" autocomplete="off"></label>
         <label class="date-f"><span>Account no.</span><input data-act="note-f" data-id="${esc(n.id)}" data-f="account" value="${esc(n.account || '')}" maxlength="60" placeholder="Optional" autocomplete="off"></label>
         <label class="date-f"><span>Expires</span><input type="date" data-act="note-f" data-id="${esc(n.id)}" data-f="expiry" value="${esc(n.expiry || '')}"></label>
         ${xc ? `<span class="chip ${xc[1]} note-xc">${esc(xc[0])}</span>` : ''}
@@ -2426,7 +2427,7 @@ document.addEventListener('change', async e => {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; const n = (h.notes || []).find(x => x.id === t.dataset.id); if (!n) return;
     const f = t.dataset.f; n[f] = f === 'text' ? t.value.replace(/\s+$/, '') : (t.value.trim() || null);
     S.home = h; S.pendingRender = true;
-    try { await saveHome(); toast({ name: 'Name saved.', account: 'Account number saved.', expiry: 'Expiry date saved.' }[f] || 'Notes saved.'); } catch {}
+    try { await saveHome(); toast({ name: 'Name saved.', company: 'Company saved.', account: 'Account number saved.', expiry: 'Expiry date saved.' }[f] || 'Notes saved.'); } catch {}
   } else if (t.dataset.act === 'boiler-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; h.boiler = h.boiler || {};
     const f = t.dataset.f; let v = t.value.trim();
