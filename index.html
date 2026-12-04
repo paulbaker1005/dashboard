@@ -229,6 +229,31 @@ td input.n{text-align:right;width:90px}
 .drag-ghost{position:fixed;z-index:60;pointer-events:none;margin:0;box-shadow:0 16px 40px rgba(0,0,0,.4);opacity:.97;background:var(--surface);border-radius:12px;transform:rotate(.5deg)}
 .drop-marker{position:fixed;z-index:59;height:4px;border-radius:2px;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);pointer-events:none}
 .drag-src{opacity:.35}
+/* section tabs: drag to reorder */
+.tabs a,.bottomnav a{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.nav-lift{position:relative;z-index:3;background:var(--surface-2)!important;color:var(--fg)!important;box-shadow:0 4px 14px rgba(0,0,0,.18);cursor:grabbing}
+.nav-drop-before{box-shadow:inset 3px 0 0 var(--accent)}
+.nav-drop-after{box-shadow:inset -3px 0 0 var(--accent)}
+/* mortgage */
+.mort{margin-bottom:16px}
+.mort-h{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.mort-name{flex:1;min-width:0;font-family:var(--font-display);font-size:18px;font-weight:700;color:var(--fg);border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 8px;margin-left:-8px}
+.mort-name:hover{border-color:var(--line)}
+.mort-name:focus{border-color:var(--accent);background:var(--surface);outline:none}
+.mort-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.mort-chip{display:flex;justify-content:flex-end;padding-top:2px}
+.mort-stats{display:flex;flex-direction:column;gap:9px;padding:4px 2px;min-width:0}
+.ms-big{font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-.02em}
+.ms-row{display:flex;justify-content:space-between;gap:10px;font-size:13px;border-top:1px solid var(--line);padding-top:8px}
+.ms-row span{color:var(--muted);white-space:nowrap}
+.ms-row b{text-align:right;font-weight:600}
+.mbar{height:8px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.mbar i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.mort-note{font-size:12px;color:var(--muted);margin:0}
+.mort-note.neg{color:var(--bad)}
+.mort .files{margin-top:12px}
+@media (max-width:1000px){.mort-grid{grid-template-columns:1fr 1fr}.mort-stats{grid-column:1/-1}}
+@media (max-width:640px){.mort-grid{grid-template-columns:1fr}}
 /* show / hide sections */
 .coll-h{font-size:15px;margin:0}
 .coll-h button{display:inline-flex;align-items:center;gap:7px;border:0;background:transparent;color:var(--fg);font:inherit;font-weight:inherit;padding:2px 6px 2px 0;border-radius:6px;cursor:pointer;text-align:left}
@@ -438,7 +463,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
     </div>
     <div class="hdr-due" id="hdr-due" aria-label="Coming up in the next 45 days" hidden></div>
     <nav class="tabs" id="tabs" aria-label="Sections">
-      <a href="#overview">Overview</a><a href="#insurance">Insurance</a><a href="#home">Home</a><a href="#pensions">Pension</a>
+      <a href="#overview">Overview</a><a href="#insurance">Insurance</a><a href="#home">Home</a><a href="#mortgage">Mortgage</a><a href="#pensions">Pension</a>
     </nav>
     <button type="button" class="theme-btn" id="theme-btn" data-act="theme" aria-label="Colour mode"></button>
   </div>
@@ -459,7 +484,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 </footer>
 
 <nav class="bottomnav" id="bottomnav" aria-label="Sections">
-  <a href="#overview">Overview</a><a href="#insurance">Cover</a><a href="#home">Home</a><a href="#pensions">Pension</a>
+  <a href="#overview">Overview</a><a href="#insurance">Cover</a><a href="#home">Home</a><a href="#mortgage">Mortgage</a><a href="#pensions">Pension</a>
 </nav>
 
 <button class="fab" data-act="open-add" aria-label="Add a payment in or out">
@@ -670,7 +695,7 @@ const CONFIG = {
   filePath: 'Dashboard/finances-data.json',                 // in your OneDrive
   scopes: ['Files.ReadWrite.All']                            // needed to open a file someone shared with you
 };
-const DOCS = ['budget', 'account', 'insurance', 'pensions', 'paid', 'home', 'layout'];
+const DOCS = ['budget', 'account', 'insurance', 'pensions', 'paid', 'home', 'layout', 'mortgages'];
 const LS_KEY = 'household-finances-cache-v1', FILE_KEY = 'household-finances-file-v1';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const G = { msal: null, account: null, driveId: null, itemId: null, etag: null, saving: null, pending: null };
@@ -937,9 +962,13 @@ function renewals() {
     if (v.taxDue) out.push({ rid: `veh:${v.id}:taxDue`, label: `Road tax · ${v.owner}`, detail: v.reg, date: v.taxDue, days: daysUntil(v.taxDue), kind: 'tax', vid: v.id, field: 'taxDue' });
     if (v.motDue) out.push({ rid: `veh:${v.id}:motDue`, label: `MOT · ${v.owner}`, detail: v.reg, date: v.motDue, days: daysUntil(v.motDue), kind: 'mot', vid: v.id, field: 'motDue' });
   }
+  const morts = (S.mortgages && S.mortgages.items) || [];
+  for (const m of morts) if (m.rateExpiry && daysUntil(m.rateExpiry) >= -30)
+    out.push({ rid: 'mort:' + m.id, label: morts.length > 1 ? `Rate ends · ${m.name || 'Mortgage'}` : 'Mortgage rate ends', detail: m.rateName || 'Mortgage rate', date: m.rateExpiry, days: daysUntil(m.rateExpiry), kind: 'mortgage' });
   return out.sort((a, b) => a.days - b.days);
 }
 function dueAction(r) {
+  if (r.kind === 'mortgage') return 'data-act="go" data-r="mortgage"';
   const act = r.itemId ? 'item-edit' : r.kind === 'boiler' ? 'svc-edit' : 'renew-edit';
   const attrs = r.itemId ? `data-id="${esc(r.itemId)}"` : r.kind === 'boiler' ? 'data-id=""' : r.vid ? `data-vid="${esc(r.vid)}" data-field="${esc(r.field)}"` : `data-key="${esc(r.key)}"`;
   return `data-act="${act}" ${attrs}`;
@@ -1079,6 +1108,10 @@ function fileOwner(t) {
     const h = clone(S.home) || {}; const r = (h[kind === 'item' ? 'items' : 'services'] || []).find(x => x.id === a); if (!r) return null;
     return { obj: r, doc: 'home', data: h, label: kind === 'item' ? (r.name || 'Item') : `Boiler service ${r.date || ''}`.trim() };
   }
+  if (kind === 'mort') {
+    const mo = clone(S.mortgages) || {}; const r = (mo.items || []).find(x => x.id === a); if (!r) return null;
+    return { obj: r, doc: 'mortgages', data: mo, label: r.name || 'Mortgage' };
+  }
   if (kind === 'note') {
     const h = clone(S.home) || {}; const r = (h.notes || []).find(x => x.id === a); if (!r) return null;
     return { obj: r, doc: 'home', data: h, label: r.name || 'Note' };
@@ -1204,6 +1237,148 @@ async function detachFile(el) {
 }
 
 const TRASH = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+
+/* ---------- Mortgage: one card per mortgage, with estimates worked out from what you enter ---------- */
+const monthsBetween = (a, b) => { const x = parseISO(a), y = parseISO(b); let m = (y.getFullYear() - x.getFullYear()) * 12 + y.getMonth() - x.getMonth(); if (y.getDate() < x.getDate()) m--; return m; };
+const yrsMths = n => { n = Math.max(0, Math.round(n)); const y = Math.floor(n / 12), mo = n % 12; return [y ? `${y} yr${y === 1 ? '' : 's'}` : '', mo ? `${mo} mth${mo === 1 ? '' : 's'}` : ''].filter(Boolean).join(' ') || '0 mths'; };
+function mortCalc(m) {
+  const P = Number(m.opening) || 0, M = Number(m.monthly) || 0, n = Math.round((Number(m.term) || 0) * 12), i = (Number(m.rate) || 0) / 1200;
+  // balance after k monthly payments at this rate (first payment a month after the start date)
+  const bal = k => { k = Math.max(0, k); if (!i) return Math.max(0, P - M * k); const g = Math.pow(1 + i, k); return Math.max(0, P * g - M * (g - 1) / i); };
+  const k = m.start ? Math.max(0, monthsBetween(m.start, todayISO())) : 0;
+  const now = bal(k), interest = now * i, capital = Math.max(0, Math.min(now, M - interest));
+  let clear = null, intLeft = null; // months to clear at this payment and rate, and the interest paid on the way
+  if (now > 0 && M > interest) {
+    clear = i ? Math.ceil(-Math.log(1 - now * i / M) / Math.log(1 + i) - 1e-9) : Math.ceil(now / M);
+    const g = Math.pow(1 + i, clear - 1), last = i ? (now * g - M * (g - 1) / i) * (1 + i) : now - M * (clear - 1); // the last payment is smaller
+    intLeft = Math.max(0, M * (clear - 1) + last - now);
+  }
+  return { P, M, now, interest, capital, clear, intLeft, ready: !!(P && M && m.start),
+    end: m.start && n ? addMonths(m.start, n) : null, left: n ? Math.max(0, n - k) : null,
+    atExpiry: m.rateExpiry && m.start ? bal(monthsBetween(m.start, m.rateExpiry)) : null,
+    paidPct: P ? Math.min(100, Math.max(0, (P - now) / P * 100)) : 0, short: M > 0 && now > 0 && M <= interest };
+}
+function rateChip(iso) {
+  if (!iso) return ['No end date', ''];
+  const d = daysUntil(iso);
+  if (d < 0) return ['Rate has ended', 'bad'];
+  if (d <= 180) return [`Ends in ${d} days: compare new deals`, 'warn'];
+  return [`Ends in ${yrsMths(monthsBetween(todayISO(), iso))}`, 'good'];
+}
+function mortCard(m) {
+  const c = mortCalc(m), did = 'mort:' + m.id, armed = S.armedDelete === did, rc = rateChip(m.rateExpiry);
+  const f = (k, label, o = {}) => `<label class="pf"><span>${esc(label)}</span><input ${o.type === 'date' ? 'type="date"' : o.type === 'text' ? 'type="text" maxlength="40"' : `type="number" inputmode="decimal" min="0" step="${o.step || '0.01'}"`}
+    data-act="mort-f" data-id="${esc(m.id)}" data-f="${k}" value="${esc(m[k] == null ? '' : m[k])}" placeholder="${esc(o.ph || '—')}"></label>`;
+  const row = (a, b) => `<div class="ms-row"><span>${esc(a)}</span><b>${b}</b></div>`;
+  return `<section class="panel mort">
+    <div class="mort-h"><input class="mort-name" data-act="mort-f" data-id="${esc(m.id)}" data-f="name" value="${esc(m.name || '')}" maxlength="40" placeholder="Mortgage name" aria-label="Mortgage name">
+      <button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-mort" data-id="${esc(m.id)}" data-did="${esc(did)}" aria-label="Delete ${esc(m.name || 'this mortgage')}" title="Delete mortgage">${armed ? 'Delete?' : TRASH}</button></div>
+    <div class="mort-grid">
+      <div class="pcard"><span class="ic-h">Mortgage</span>
+        ${f('start', 'Start date', { type: 'date' })}
+        ${f('opening', 'Opening balance £')}
+        ${f('term', 'Term (years)', { step: '1' })}
+        ${f('monthly', 'Monthly payment £')}
+      </div>
+      <div class="pcard"><span class="ic-h">Current rate</span>
+        ${f('rateName', 'Rate name', { type: 'text', ph: 'e.g. 5-year fixed' })}
+        ${f('rate', 'Rate %', { step: '0.01' })}
+        ${f('rateExpiry', 'Rate ends', { type: 'date' })}
+        <div class="mort-chip"><span class="chip ${rc[1]}">${esc(rc[0])}</span></div>
+      </div>
+      <div class="mort-stats">${c.ready ? `
+        <div><span class="ic-h">Balance today (estimate)</span><div class="ms-big">${esc(money(c.now, true))}</div></div>
+        <div class="mbar" role="img" aria-label="${c.paidPct.toFixed(0)}% paid off"><i style="width:${c.paidPct.toFixed(1)}%"></i></div>
+        <div class="mort-note">${c.paidPct.toFixed(0)}% of ${esc(money(c.P, true))} paid off since ${esc(fmtDate(m.start))}</div>
+        ${row('Balance when the rate ends', c.atExpiry != null ? esc(money(c.atExpiry, true)) : '—')}
+        ${row('Mortgage ends', c.end ? `${esc(fmtDate(c.end))} · ${esc(yrsMths(c.left))} left` : '—')}
+        ${row('This month', `${esc(money(c.interest))} interest · ${esc(money(c.capital))} off the balance`)}
+        ${row('Interest still to pay', c.intLeft != null ? `about ${esc(money(c.intLeft, true))}` : '—')}
+        ${c.short ? '<p class="mort-note neg">The monthly payment doesn\'t cover the interest at this rate, so the balance is growing.</p>' : ''}`
+      : '<p class="mort-note">Fill in the start date, opening balance, rate and monthly payment to see the balance today, the balance when the rate ends and the interest still to pay.</p>'}
+      </div>
+    </div>
+    ${filesHtml('mort|' + m.id, m.files)}
+  </section>`;
+}
+function viewMortgage() {
+  const list = (S.mortgages && S.mortgages.items) || [];
+  const cs = list.map(m => ({ m, c: mortCalc(m) }));
+  const nxt = cs.filter(x => x.m.rateExpiry && daysUntil(x.m.rateExpiry) >= 0).sort((a, b) => a.m.rateExpiry.localeCompare(b.m.rateExpiry))[0];
+  const totP = sum(cs, x => x.c.P), totNow = sum(cs, x => x.c.now);
+  let h = `<div class="monthbar"><h2>Mortgage</h2><button class="btn small" data-act="mort-add" style="margin-left:auto">Add mortgage</button></div>`;
+  if (!list.length) return h + '<div class="empty">No mortgage recorded yet. Press <b>Add mortgage</b> and fill in the start date, opening balance, rate and monthly payment. The page works out what you owe today and what you\'ll owe when the rate ends.</div>';
+  h += `<section class="kpis" aria-label="Mortgage summary">
+    <div class="kpi hero"><span class="lab">Owed today (estimate)</span><span class="val">${esc(money(totNow, true))}</span><span class="sub">${list.length > 1 ? `${list.length} mortgages` : esc(list[0].name || 'Mortgage')}</span></div>
+    <div class="kpi"><span class="lab">Paid off</span><span class="val">${totP ? ((totP - totNow) / totP * 100).toFixed(0) + '%' : '—'}</span><span class="sub">${esc(money(totP - totNow, true))} of ${esc(money(totP, true))}</span></div>
+    <div class="kpi"><span class="lab">Monthly payments</span><span class="val">${esc(money(sum(cs, x => x.c.M), true))}</span><span class="sub">${esc(money(sum(cs, x => x.c.interest), true))} of it interest this month</span></div>
+    <div class="kpi"><span class="lab">Rate ends next</span><span class="val">${nxt ? esc(fmtDate(nxt.m.rateExpiry, { day: 'numeric', month: 'short', year: '2-digit' })) : '—'}</span><span class="sub">${nxt ? `<em class="chip ${rateChip(nxt.m.rateExpiry)[1]}" style="font-style:normal">${esc(nxt.m.rateName || nxt.m.name || 'Rate')}</em>` : 'No end date set'}</span></div>
+  </section>`;
+  h += list.map(mortCard).join('');
+  h += '<p class="hint">Estimates assume today\'s rate and payment from the start date onwards. When you get a statement or move to a new deal, change the start date and opening balance to match it, and the estimates carry on from there.</p>';
+  return h;
+}
+
+/* ---------- section tabs: drag to reorder (press and hold on a phone); the order is saved with your data ---------- */
+const NAV_DEFAULT = [...document.querySelectorAll('#tabs a')].map(a => a.getAttribute('href').slice(1)); // as written in the page
+function navOrder() {
+  const all = NAV_DEFAULT.filter(r => ROUTES[r]), saved = ((S.layout && S.layout.nav) || []).filter(r => all.includes(r));
+  return [...saved, ...all.filter(r => !saved.includes(r))];
+}
+function applyNav() {
+  const o = navOrder();
+  for (const id of ['tabs', 'bottomnav']) { const nav = $('#' + id); if (nav) o.forEach(r => { const a = nav.querySelector(`a[href="#${r}"]`); if (a) nav.appendChild(a); }); }
+}
+let ndrag = null, navClickBlock = 0;
+function navDragStart(d) {
+  d.started = true; d.a.classList.add('nav-lift'); d.nav.classList.add('nav-sorting');
+  try { d.a.setPointerCapture(d.pid); } catch {}
+  if (d.touch && navigator.vibrate) navigator.vibrate(10);
+}
+function navDragEnd(commit) {
+  const d = ndrag; ndrag = null; if (!d) return;
+  clearTimeout(d.timer);
+  d.nav.querySelectorAll('a').forEach(a => a.classList.remove('nav-drop-before', 'nav-drop-after'));
+  d.a.classList.remove('nav-lift'); d.a.style.transform = ''; d.nav.classList.remove('nav-sorting');
+  if (!d.started) return;
+  navClickBlock = Date.now(); // the release isn't a click on the tab
+  if (!commit || d.idx == null) return;
+  const order = [...d.nav.querySelectorAll('a')].map(a => a.getAttribute('href').slice(1)).filter(r => r !== d.id);
+  order.splice(d.idx, 0, d.id);
+  if (order.join() === navOrder().join()) return;
+  S.layout = Object.assign({}, S.layout, { nav: order }); applyNav();
+  saveFin('layout').then(() => toast('Tab order saved.'), () => {});
+}
+for (const id of ['tabs', 'bottomnav']) {
+  const nav = $('#' + id); if (!nav) continue;
+  nav.querySelectorAll('a').forEach(a => a.setAttribute('draggable', 'false'));
+  nav.addEventListener('dragstart', e => e.preventDefault());
+  nav.addEventListener('contextmenu', e => { if (ndrag) e.preventDefault(); });
+  nav.addEventListener('pointerdown', e => {
+    const a = e.target.closest('a'); if (!a || e.button !== 0) return;
+    const d = ndrag = { a, nav, id: a.getAttribute('href').slice(1), x0: e.clientX, y0: e.clientY, pid: e.pointerId, touch: e.pointerType !== 'mouse', started: false, idx: null };
+    if (d.touch) d.timer = setTimeout(() => { if (ndrag === d) navDragStart(d); }, 400); // press and hold
+  });
+  nav.addEventListener('pointermove', e => {
+    const d = ndrag; if (!d || d.nav !== nav || e.pointerId !== d.pid) return;
+    const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (!d.started) {
+      if (d.touch) { if (Math.hypot(dx, dy) > 8) navDragEnd(false); return; }
+      if (Math.abs(dx) < 6) return;
+      navDragStart(d);
+    }
+    e.preventDefault();
+    d.a.style.transform = `translateX(${dx}px)`; // the tab follows the pointer; the others stay put until you let go
+    const others = [...nav.querySelectorAll('a')].filter(a => a !== d.a);
+    const idx = others.filter(a => { const r = a.getBoundingClientRect(); return r.left + r.width / 2 < e.clientX; }).length;
+    d.idx = idx;
+    others.forEach((a, n) => { a.classList.toggle('nav-drop-before', n === idx); a.classList.toggle('nav-drop-after', idx === others.length && n === others.length - 1); });
+  });
+  nav.addEventListener('pointerup', () => { if (ndrag && ndrag.nav === nav) navDragEnd(true); });
+  nav.addEventListener('pointercancel', () => navDragEnd(false));
+  nav.addEventListener('click', e => { if (Date.now() - navClickBlock < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ndrag) navDragEnd(false); });
 
 function viewPensions() {
   const pz = S.pensions;
@@ -1386,7 +1561,7 @@ $('#svc-form').addEventListener('submit', async e => {
   try { await saveHome(); toast(isNew ? `Service logged. Next due ${fmtDate(boilerNext(h))}.` : 'Service saved.'); } catch {}
 });
 
-const ROUTES = { overview: viewOverview, insurance: viewInsurance, pensions: viewPensions, home: viewHome }; // Budget merged into Overview; Transactions tab removed
+const ROUTES = { overview: viewOverview, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage }; // Budget merged into Overview; Transactions tab removed
 const route = () => { const r = location.hash.replace('#', ''); return ROUTES[r] ? r : 'overview'; };
 function timeAgo(iso) {
   if (!iso) return '';
@@ -1414,6 +1589,7 @@ function showError(e) {
 }
 function render() {
   if (sdrag) return;
+  applyNav();
   if (S.mode === 'signin' || S.mode === 'setup' || S.mode === 'error' || S.mode === 'config') { renderDue && $('#hdr-due') && ($('#hdr-due').hidden = true); return; } // never redraw under a drag in progress
   const r = route();
   document.querySelectorAll('#tabs a, #bottomnav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + r ? 'page' : 'false'));
@@ -1714,12 +1890,27 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
-  const DELS = ['del-pol', 'del-tri', 'del-note'];
+  const DELS = ['del-pol', 'del-tri', 'del-note', 'del-mort'];
   if (S.armedDelete && !(DELS.includes(act) && [el.dataset.id, el.dataset.did].includes(S.armedDelete))) {
     const was = S.armedDelete; S.armedDelete = null;
     if (!DELS.includes(act) && was) render();
   }
-  if (act === 'coll') {
+  if (act === 'go') {
+    location.hash = '#' + el.dataset.r;
+  } else if (act === 'mort-add') {
+    const mo = clone(S.mortgages) || { items: [] }; mo.items = mo.items || [];
+    const m = { id: uid(), name: mo.items.length ? `Mortgage ${mo.items.length + 1}` : 'Mortgage', start: todayISO(), term: 25 };
+    mo.items.push(m); S.mortgages = mo; render();
+    const nm = document.querySelector(`.mort-name[data-id="${m.id}"]`); if (nm) { nm.focus(); nm.select(); }
+    try { await saveFin('mortgages'); toast('Mortgage added. Fill in its details.'); } catch {}
+  } else if (act === 'del-mort') {
+    const did = el.dataset.did;
+    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
+    S.armedDelete = null;
+    const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === el.dataset.id);
+    mo.items = (mo.items || []).filter(x => x.id !== el.dataset.id); S.mortgages = mo; render();
+    try { await saveFin('mortgages'); toast(m && m.files && m.files.length ? 'Mortgage deleted. Its files are still in OneDrive › Dashboard › Receipts.' : 'Mortgage deleted.'); } catch {}
+  } else if (act === 'coll') {
     setColl(el.dataset.k, el.getAttribute('aria-expanded') === 'true'); render();
   } else if (act === 'note-add') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; h.notes = h.notes || [];
@@ -1839,7 +2030,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'retry') {
     location.reload();
   } else if (act === 'backup') {
-    const data = JSON.stringify({ kind: 'household-finances-backup', exportedAt: new Date().toISOString(), budget: S.budget, account: S.account, insurance: S.insurance, pensions: S.pensions, paid: S.paid, home: S.home, layout: S.layout, months: S.months }, null, 1);
+    const data = JSON.stringify({ kind: 'household-finances-backup', exportedAt: new Date().toISOString(), budget: S.budget, account: S.account, insurance: S.insurance, pensions: S.pensions, paid: S.paid, home: S.home, layout: S.layout, mortgages: S.mortgages, months: S.months }, null, 1);
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
     a.download = `finances-backup-${todayISO()}.json`; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000); toast('Backup downloaded.');
@@ -1864,6 +2055,14 @@ document.addEventListener('change', async e => {
     S.insurance = ins; S.pendingRender = true;
     const names = { insurer: 'Insurer', start: 'Start date', premium: 'Premium', annual: 'Annual premium', excess: 'Excess', ncd: 'No-claims years', policy: 'Policy number' };
     try { await saveFin('insurance'); toast(`${names[f] || 'Policy'} saved.`); } catch {}
+  } else if (t.dataset.act === 'mort-f') {
+    const mo = clone(S.mortgages) || { items: [] }; const m = (mo.items || []).find(x => x.id === t.dataset.id); if (!m) return;
+    const f = t.dataset.f; let v = t.value.trim();
+    if (f === 'name' && !v) { t.value = m.name || 'Mortgage'; return; }
+    if (['opening', 'monthly', 'rate', 'term'].includes(f)) v = v === '' ? null : Math.max(0, Number(v));
+    m[f] = v === '' ? null : v; S.mortgages = mo; S.pendingRender = true;
+    const names = { name: 'Name', start: 'Start date', opening: 'Opening balance', term: 'Term', monthly: 'Monthly payment', rateName: 'Rate name', rate: 'Rate', rateExpiry: 'Rate end date' };
+    try { await saveFin('mortgages'); toast(`${names[f] || 'Mortgage'} saved.`); } catch {}
   } else if (t.dataset.act === 'note-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; const n = (h.notes || []).find(x => x.id === t.dataset.id); if (!n) return;
     const f = t.dataset.f; n[f] = f === 'name' ? t.value.trim() : t.value.replace(/\s+$/, '');
