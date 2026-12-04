@@ -1502,15 +1502,16 @@ function mortCard(m, props = []) {
 function viewMortgage() {
   const mo = mortDoc(), list = mo.items, props = mo.properties;
   const cs = list.map(m => ({ m, c: mortCalc(m) }));
-  const nxt = cs.filter(x => x.m.rateExpiry && daysUntil(x.m.rateExpiry) >= 0).sort((a, b) => a.m.rateExpiry.localeCompare(b.m.rateExpiry))[0];
-  const totP = sum(cs, x => x.c.P), totNow = sum(cs, x => x.c.now), totV = sum(props, x => x.value);
-  let h = `<div class="monthbar"><h2>Property &amp; mortgages</h2><button class="btn small" data-act="prop-add" style="margin-left:auto">Add property</button></div>`;
-  if (!props.length) return h + '<div class="empty">Nothing recorded yet. Press <b>Add property</b>, then <b>Add loan</b> for each mortgage or loan on it. The page works out what you owe, your loan to value and what you\'ll owe when each rate ends.</div>';
-  if (list.length) h += `<section class="kpis" aria-label="Mortgage summary">
-    <div class="kpi hero"><span class="lab">Owed today (estimate)</span><span class="val">${esc(money(totNow, true))}</span><span class="sub">${list.length > 1 ? `${list.length} loans` : esc(list[0].name || 'Mortgage')}</span></div>
-    <div class="kpi"><span class="lab">${totV ? 'Equity' : 'Paid off'}</span><span class="val">${totV ? esc(money(totV - totNow, true)) : totP ? ((totP - totNow) / totP * 100).toFixed(0) + '%' : '—'}</span><span class="sub">${totV ? `${((totV - totNow) / totV * 100).toFixed(0)}% of ${esc(money(totV, true))}` : `${esc(money(totP - totNow, true))} of ${esc(money(totP, true))}`}</span></div>
-    <div class="kpi"><span class="lab">Monthly payments</span><span class="val">${esc(money(sum(cs, x => x.c.M), true))}</span><span class="sub">${esc(money(sum(cs, x => x.c.interest), true))} of it interest this month</span></div>
-    <div class="kpi"><span class="lab">Rate ends next</span><span class="val">${nxt ? esc(fmtDate(nxt.m.rateExpiry, { day: 'numeric', month: 'short', year: '2-digit' })) : '—'}</span><span class="sub">${nxt ? `<em class="chip ${rateChip(nxt.m.rateExpiry)[1]}" style="font-style:normal">${esc(nxt.m.name || nxt.m.rateName || 'Rate')}</em>` : 'No end date set'}</span></div>
+  const totNow = sum(cs, x => x.c.now), totV = sum(props, x => x.value);
+  const ltv = totV && list.length ? totNow / totV * 100 : null, band = ltvBand(ltv);
+  const dates = props.map(x => x.valuedOn).filter(Boolean).sort();
+  let h = '<div class="monthbar"><h2>Property &amp; mortgages</h2></div>';
+  if (!props.length && !list.length) return h + '<div class="empty">Nothing recorded yet. <button class="btn small" data-act="mort-add">Add mortgage</button> and fill in its start date, opening balance, rate and monthly payment. Then add the property value to see your loan to value and equity.</div>';
+  h += `<section class="kpis" aria-label="Property and mortgage summary">
+    <div class="kpi hero"><span class="lab">Loan to value</span><span class="val">${ltv != null ? ltv.toFixed(1) + '%' : '—'}</span><span class="sub">${ltv == null ? (totV ? 'Add a loan' : 'Add the property value') : band ? `${esc(money(totNow - totV * band / 100, true))} more off to reach ${band}%` : 'Under 60%: usually the best rates'}</span></div>
+    <div class="kpi"><span class="lab">Valuation</span><span class="val">${totV ? esc(money(totV, true)) : '—'}</span><span class="sub">${props.length > 1 ? `${props.length} properties` : dates.length ? `Valued ${esc(fmtDate(dates[dates.length - 1]))}` : 'Add the valuation date'}</span></div>
+    <div class="kpi"><span class="lab">Owed today (estimate)</span><span class="val">${list.length ? esc(money(totNow, true)) : '—'}</span><span class="sub">${list.length ? `${list.length > 1 ? `${list.length} loans` : esc(list[0].name || 'Mortgage')} · ${esc(money(sum(cs, x => x.c.M), true))} a month` : 'No loans yet'}</span></div>
+    <div class="kpi"><span class="lab">Equity</span><span class="val ${totV && totV - totNow >= 0 ? 'pos' : ''}">${totV ? esc(money(totV - totNow, true)) : '—'}</span><span class="sub">${totV ? `${((totV - totNow) / totV * 100).toFixed(0)}% of the value` : 'Add the property value'}</span></div>
   </section>`;
   h += props.map(p => propCard(p, list.filter(m => m.propertyId === p.id), props)).join('');
   h += '<p class="hint">Estimates assume each loan\'s current rate and payment from its start date onwards. When you get a statement or move to a new deal, use <b>Correct to statement</b> or <b>New deal</b> and the estimates carry on from there.</p>';
