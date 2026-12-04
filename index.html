@@ -29,16 +29,16 @@ img{max-width:100%}
   --r:14px;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]):not([data-theme="dark"]){
-  --bg:#0F1614; --surface:#17211E; --surface-2:#1F2B27; --fg:#E6EEEA; --muted:#9AAAA4; --line:#2A3833;
-  --accent:#5CC3A4; --accent-fg:#0B1512; --accent-soft:#1C3A31;
-  --good:#5BCB8E; --good-soft:#173527; --warn:#E9AE52; --warn-soft:#3A2B12; --bad:#F07A70; --bad-soft:#3D1D1A;
-  --c-bills:#5CC3A4; --c-sav:#8E9BF0; --c-spend:#E3A653; --c-in:#5BCB8E; --c-out:#F07A70; --c-free:#3A4A44;
+  --bg:#1F2023; --surface:#2A2B2F; --surface-2:#34363B; --fg:#E7E8EA; --muted:#A3A7AE; --line:#3D4046;
+  --accent:#66C2A5; --accent-fg:#13211C; --accent-soft:#2C3E38;
+  --good:#6DCB98; --good-soft:#26392F; --warn:#E8B260; --warn-soft:#41351F; --bad:#EE8379; --bad-soft:#45292A;
+  --c-bills:#66C2A5; --c-sav:#9AA5F2; --c-spend:#E3AB5E; --c-in:#6DCB98; --c-out:#EE8379; --c-free:#4B4E55;
   --shadow:none; color-scheme:dark}}
 :root[data-theme="dark"]{
-  --bg:#0F1614; --surface:#17211E; --surface-2:#1F2B27; --fg:#E6EEEA; --muted:#9AAAA4; --line:#2A3833;
-  --accent:#5CC3A4; --accent-fg:#0B1512; --accent-soft:#1C3A31;
-  --good:#5BCB8E; --good-soft:#173527; --warn:#E9AE52; --warn-soft:#3A2B12; --bad:#F07A70; --bad-soft:#3D1D1A;
-  --c-bills:#5CC3A4; --c-sav:#8E9BF0; --c-spend:#E3A653; --c-in:#5BCB8E; --c-out:#F07A70; --c-free:#3A4A44;
+  --bg:#1F2023; --surface:#2A2B2F; --surface-2:#34363B; --fg:#E7E8EA; --muted:#A3A7AE; --line:#3D4046;
+  --accent:#66C2A5; --accent-fg:#13211C; --accent-soft:#2C3E38;
+  --good:#6DCB98; --good-soft:#26392F; --warn:#E8B260; --warn-soft:#41351F; --bad:#EE8379; --bad-soft:#45292A;
+  --c-bills:#66C2A5; --c-sav:#9AA5F2; --c-spend:#E3AB5E; --c-in:#6DCB98; --c-out:#EE8379; --c-free:#4B4E55;
   --shadow:none; color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -1472,7 +1472,7 @@ function showTheme() {
   const b = $('#theme-btn'); b.innerHTML = THEME_ICONS[t] + `<span>${label}</span>`;
   b.title = `Colour mode: ${label}. Click to change.`;
   const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0F1614' : '#F2F5F3');
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#1F2023' : '#F2F5F3');
 }
 showTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showTheme);
