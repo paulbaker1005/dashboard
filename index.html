@@ -208,12 +208,16 @@ td input.n{text-align:right;width:90px}
 /* coming up, in the header */
 .hdr-due{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .due-lab{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
-.due-pill{border:1px solid var(--line);background:var(--surface-2);border-radius:999px;padding:3px 10px;font-size:12px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.due-item{display:inline-flex;align-items:center;border:1px solid var(--line);background:var(--surface-2);border-radius:999px;white-space:nowrap}
+.due-pill{border:0;background:none;color:inherit;font:inherit;border-radius:999px 0 0 999px;padding:3px 4px 3px 10px;font-size:12px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap;cursor:pointer}
 .due-pill b{font-weight:700}
-.due-pill.warn{background:var(--warn-soft);border-color:transparent}
-.due-pill.warn b{color:var(--warn)}
-.due-pill.bad{background:var(--bad-soft);border-color:transparent}
-.due-pill.bad b{color:var(--bad)}
+.due-x{border:0;background:none;color:var(--muted);font:inherit;font-size:14px;line-height:1;padding:3px 9px 3px 5px;border-radius:0 999px 999px 0;cursor:pointer}
+.due-x:hover,.due-x:focus-visible{color:var(--fg)}
+.due-item.warn{background:var(--warn-soft);border-color:transparent}
+.due-item.warn b{color:var(--warn)}
+.due-item.bad{background:var(--bad-soft);border-color:transparent}
+.due-item.bad b{color:var(--bad)}
+.due-hid{border:0;background:none;font:inherit;font-size:12px;color:var(--muted);text-decoration:underline;cursor:pointer;padding:3px 2px}
 .due-more{font-size:12px;color:var(--muted)}
 @media (max-width:860px){.iw{grid-template-columns:1fr}.hdr-due{order:3;width:100%}}
 /* sign-in and setup screens */
@@ -1070,14 +1074,17 @@ function dueAction(r) {
 }
 function renderDue() {
   const el = $('#hdr-due'); if (!el) return;
-  const due = renewals().filter(r => r.days < 45);
-  el.hidden = !due.length;
-  if (!due.length) { el.innerHTML = ''; return; }
+  // dismissed items stay hidden until their date changes (renewed or edited), then they come back
+  const hid = (S.layout && S.layout.dueHide) || {};
+  const all = renewals().filter(r => r.days < 45), due = all.filter(r => hid[r.rid] !== r.date), nHid = all.length - due.length;
+  el.hidden = !all.length;
+  if (!all.length) { el.innerHTML = ''; return; }
   const when = d => d < 0 ? 'overdue' : d === 0 ? 'today' : d === 1 ? 'tomorrow' : d + 'd';
   const short = l => l.replace('Car insurance', 'Car ins.').replace('Warranty · ', '').replace(' · ', ' ');
   const shown = due.slice(0, 3);
-  el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<button class="due-pill ${r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : ''}" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(when(r.days))}</b></button>`).join('')
-    + (due.length > shown.length ? `<span class="due-more" title="${esc(due.slice(3).map(r => r.label + ' ' + fmtDate(r.date)).join(', '))}">+${due.length - shown.length}</span>` : '');
+  el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<span class="due-item ${r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : ''}"><button class="due-pill" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(when(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></span>`).join('')
+    + (due.length > shown.length ? `<span class="due-more" title="${esc(due.slice(3).map(r => r.label + ' ' + fmtDate(r.date)).join(', '))}">+${due.length - shown.length}</span>` : '')
+    + (nHid ? `<button class="due-hid" data-act="due-show" title="Bring back dismissed reminders">${nHid} dismissed</button>` : '');
 }
 function viewInsurance() {
   const ins = S.insurance;
@@ -2206,6 +2213,17 @@ document.addEventListener('click', async e => {
   }
   if (act === 'go') {
     location.hash = '#' + el.dataset.r;
+  } else if (act === 'due-hide') {
+    const hid = Object.assign({}, (S.layout && S.layout.dueHide) || {});
+    // tidy: forget dismissals for reminders that no longer exist or whose date has moved on
+    const live = new Map(renewals().map(r => [r.rid, r.date]));
+    for (const k of Object.keys(hid)) if (live.get(k) !== hid[k]) delete hid[k];
+    hid[el.dataset.rid] = el.dataset.date;
+    S.layout = Object.assign({}, S.layout, { dueHide: hid }); renderDue();
+    saveFin('layout').then(() => toast('Dismissed. It comes back if the date changes.'), () => {});
+  } else if (act === 'due-show') {
+    S.layout = Object.assign({}, S.layout, { dueHide: {} }); renderDue();
+    saveFin('layout').then(() => toast('Dismissed reminders are back.'), () => {});
   } else if (act === 'mort-add') {
     const mo = mortDoc();
     if (!mo.properties.length) mo.properties.push({ id: uid(), name: 'Home' });
