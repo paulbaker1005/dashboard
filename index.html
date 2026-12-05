@@ -269,6 +269,15 @@ td input.n{text-align:right;width:90px}
 .loan-sum{min-width:0}
 .loan-sum .muted,.ms-row .muted{color:var(--muted);font-weight:400}
 .loan-body{padding:4px 0 14px}
+.loan-row .chip{flex:none}
+.sav-filter{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-start;margin:-4px 0 14px}
+.sav-filter .sf{flex:0 0 auto}
+.sf{border:1px solid var(--line);background:var(--surface);color:var(--fg);font:inherit;font-size:13px;border-radius:999px;padding:5px 12px;cursor:pointer}
+.sf.on{background:var(--accent-soft);border-color:transparent;font-weight:600}
+.sav-who{display:flex;flex-direction:column;gap:10px}
+.sav-who-r{display:grid;grid-template-columns:minmax(70px,140px) 1fr auto 40px;align-items:center;gap:12px;font-size:14px}
+.sav-who-r b{font-weight:600;text-align:right}
+.sav-who-r small{color:var(--muted);text-align:right}
 .loan-body .loan{border:0;padding:0;background:transparent}
 .kpi-line{display:flex;align-items:center;gap:4px}
 .kpi-ic{min-width:24px;min-height:24px;padding:3px}
@@ -324,7 +333,7 @@ td input.n{text-align:right;width:90px}
 .note-fields{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:4px 0 6px}
 .note-fields .date-f{width:200px;max-width:100%}
 .note-xc{margin-bottom:9px}
-.note-card.flash{animation:flash 1.6s ease-out}
+.note-card.flash,.loan-item.flash{animation:flash 1.6s ease-out}
 @keyframes flash{0%,40%{box-shadow:0 0 0 2px var(--accent)}100%{box-shadow:0 0 0 2px transparent}}
 @media (max-width:860px){.note-card .coll-body{padding:0}}
 /* attached files */
@@ -510,7 +519,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
     </div>
     <div class="hdr-due" id="hdr-due" aria-label="Coming up in the next 45 days" hidden></div>
     <nav class="tabs" id="tabs" aria-label="Sections">
-      <a href="#overview">Overview</a><a href="#insurance">Insurance</a><a href="#home">Home</a><a href="#mortgage">Mortgage</a><a href="#pensions">Pension</a>
+      <a href="#overview">Overview</a><a href="#insurance">Insurance</a><a href="#home">Home</a><a href="#mortgage">Mortgage</a><a href="#savings">Savings</a><a href="#pensions">Pension</a>
     </nav>
     <button type="button" class="theme-btn" id="theme-btn" data-act="theme" aria-label="Colour mode"></button>
   </div>
@@ -531,7 +540,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 </footer>
 
 <nav class="bottomnav" id="bottomnav" aria-label="Sections">
-  <a href="#overview">Overview</a><a href="#insurance">Cover</a><a href="#home">Home</a><a href="#mortgage">Mortgage</a><a href="#pensions">Pension</a>
+  <a href="#overview">Overview</a><a href="#insurance">Cover</a><a href="#home">Home</a><a href="#mortgage">Mortgage</a><a href="#savings">Savings</a><a href="#pensions">Pension</a>
 </nav>
 
 <button class="fab" data-act="open-add" aria-label="Add a payment in or out">
@@ -788,7 +797,7 @@ const CONFIG = {
   filePath: 'Dashboard/finances-data.json',                 // in your OneDrive
   scopes: ['Files.ReadWrite.All']                            // needed to open a file someone shared with you
 };
-const DOCS = ['budget', 'account', 'insurance', 'pensions', 'paid', 'home', 'layout', 'mortgages'];
+const DOCS = ['budget', 'account', 'insurance', 'pensions', 'paid', 'home', 'layout', 'mortgages', 'savings'];
 const LS_KEY = 'household-finances-cache-v1', FILE_KEY = 'household-finances-file-v1';
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const G = { msal: null, account: null, driveId: null, itemId: null, etag: null, saving: null, pending: null };
@@ -796,12 +805,15 @@ const G = { msal: null, account: null, driveId: null, itemId: null, etag: null, 
 /* ---------- persistence ---------- */
 function snapshot() {
   const o = { kind: 'household-finances-data', version: 1, savedAt: new Date().toISOString() };
+  for (const [k, v] of Object.entries(S.extra || {})) if (!(k in o)) o[k] = v;
   for (const n of DOCS) o[n] = S[n] == null ? null : S[n];
   o.months = S.months || {};
   return o;
 }
 function applyData(d) {
   for (const n of DOCS) if (d && d[n] != null) S[n] = d[n];
+  const known = new Set([...DOCS, 'months', 'kind', 'version', 'savedAt', 'exportedAt']);
+  if (d && d.kind === 'household-finances-data') S.extra = Object.fromEntries(Object.entries(d).filter(([k]) => !known.has(k)));
   S.paid = (d && d.paid) || S.paid || { months: {} };
   S.months = (d && d.months) || {};
  
@@ -1060,6 +1072,8 @@ function renewals() {
     out.push({ rid: 'mort:' + m.id, label: morts.length > 1 ? `Rate ends · ${m.name || 'Mortgage'}` : 'Mortgage rate ends', detail: m.rateName || 'Mortgage rate', date: m.rateExpiry, days: daysUntil(m.rateExpiry), kind: 'mortgage' });
   for (const n of hm.notes || []) if (n.expiry && daysUntil(n.expiry) >= -30)
     out.push({ rid: 'note:' + n.id, label: n.name || 'Other', detail: [n.company, n.account].filter(Boolean).join(' · ') || 'Expires', date: n.expiry, days: daysUntil(n.expiry), kind: 'note', noteId: n.id });
+  for (const a of (S.savings && S.savings.accounts) || []) if (a.matures && daysUntil(a.matures) >= -30)
+    out.push({ rid: 'sav:' + a.id, label: `${a.name || 'Savings'} matures`, detail: [a.owner, a.provider].filter(Boolean).join(' · ') || 'Savings', date: a.matures, days: daysUntil(a.matures), kind: 'savings', savId: a.id });
   const props = (S.mortgages && S.mortgages.properties) || [];
   for (const pr of props) if (pr.epcExpiry && daysUntil(pr.epcExpiry) >= -30)
     out.push({ rid: 'epc:' + pr.id, label: props.length > 1 ? `EPC · ${pr.name || 'Property'}` : 'EPC expires', detail: 'Energy certificate', date: pr.epcExpiry, days: daysUntil(pr.epcExpiry), kind: 'mortgage' });
@@ -1068,6 +1082,7 @@ function renewals() {
 function dueAction(r) {
   if (r.kind === 'mortgage') return 'data-act="go" data-r="mortgage"';
   if (r.kind === 'note') return `data-act="go-note" data-id="${esc(r.noteId)}"`;
+  if (r.kind === 'savings') return `data-act="go-sav" data-id="${esc(r.savId)}"`;
   const act = r.itemId ? 'item-edit' : r.kind === 'boiler' ? 'svc-edit' : 'renew-edit';
   const attrs = r.itemId ? `data-id="${esc(r.itemId)}"` : r.kind === 'boiler' ? 'data-id=""' : r.vid ? `data-vid="${esc(r.vid)}" data-field="${esc(r.field)}"` : `data-key="${esc(r.key)}"`;
   return `data-act="${act}" ${attrs}`;
@@ -1217,6 +1232,10 @@ function fileOwner(t) {
   if (kind === 'prop') {
     const mo = mortDoc(); const r = mo.properties.find(x => x.id === a); if (!r) return null;
     return { obj: r, doc: 'mortgages', data: mo, label: r.name || 'Property' };
+  }
+  if (kind === 'sav') {
+    const sv = savDoc(); const r = sv.accounts.find(x => x.id === a); if (!r) return null;
+    return { obj: r, doc: 'savings', data: sv, label: r.name || 'Savings' };
   }
   if (kind === 'note') {
     const h = clone(S.home) || {}; const r = (h.notes || []).find(x => x.id === a); if (!r) return null;
@@ -1715,6 +1734,83 @@ function viewPensions() {
   return h;
 }
 
+/* ---------- Savings: accounts, who each one is for, rates and maturity dates ---------- */
+const SAV_TYPES = ['Easy access', 'Notice', 'Fixed rate bond', 'Cash ISA', 'Stocks & shares ISA', 'Lifetime ISA', 'Junior ISA', 'Regular saver', 'Premium Bonds', 'Current account', 'Other'];
+const PIGGY_IC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M19 9.5c.9.4 1.6 1.2 2 2.2M4.5 11.5C4.5 8 7.6 5.5 11.5 5.5c1.3 0 2.5.3 3.6.8l2.4-1.3v3.2c.9.9 1.5 2 1.5 3.3 0 1.8-1 3.3-2.5 4.3V19h-3v-1.6c-.7.1-1.3.1-2 0V19h-3v-2.5c-1.9-1-3.5-2.8-3.5-5z"/><circle cx="15" cy="10.5" r=".6" fill="currentColor"/></svg>';
+function savDoc() { const sv = clone(S.savings) || {}; sv.accounts = sv.accounts || []; return sv; }
+const savOwners = list => [...new Set(['Paul', 'Siobhan', 'Joint', ...list.map(a => a.owner).filter(Boolean)])];
+function savChip(iso) {
+  if (!iso) return null;
+  const d = daysUntil(iso);
+  return d < 0 ? ['Matured', 'bad'] : d === 0 ? ['Matures today', 'bad'] : d < 45 ? [`Matures in ${d} day${d === 1 ? '' : 's'}`, 'warn'] : [`Fixed for ${yrsMths(monthsBetween(todayISO(), iso))}`, 'good'];
+}
+function savCard(a, owners) {
+  const did = 'sav:' + a.id, armed = S.armedDelete === did, xc = savChip(a.matures);
+  const f = (k, label, o = {}) => `<label class="pf"><span>${esc(label)}</span><input ${o.type === 'date' ? 'type="date"' : o.type === 'text' ? `type="text" maxlength="40" ${o.mono ? 'class="mono-in"' : ''} ${o.list ? `list="${o.list}"` : ''}` : `type="number" inputmode="decimal" min="0" step="0.01"`}
+    data-act="sav-f" data-id="${esc(a.id)}" data-f="${k}" value="${esc(a[k] == null ? '' : a[k])}" placeholder="${esc(o.ph || '—')}" autocomplete="off"></label>`;
+  const bal = Number(a.balance) || 0, rate = Number(a.rate) || 0;
+  return `<div class="loan mort">
+    <div class="mort-h"><input class="mort-name" data-act="sav-f" data-id="${esc(a.id)}" data-f="name" value="${esc(a.name || '')}" maxlength="40" placeholder="Account name" aria-label="Account name">
+      <button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-sav" data-id="${esc(a.id)}" data-did="${esc(did)}" aria-label="Delete ${esc(a.name || 'this account')}" title="Delete account">${armed ? 'Delete?' : TRASH}</button></div>
+    <div class="mort-grid">
+      <div class="pcard"><span class="ic-h">Account</span>
+        ${f('owner', 'For', { type: 'text', list: 'sav-owners', ph: 'e.g. Paul, Joint' })}
+        ${f('provider', 'Provider', { type: 'text', ph: 'e.g. Nationwide' })}
+        <label class="pf"><span>Type</span><select data-act="sav-f" data-id="${esc(a.id)}" data-f="type"><option value="">—</option>${SAV_TYPES.map(t => `<option${a.type === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        ${f('accountNo', 'Account no.', { type: 'text', mono: 1 })}
+      </div>
+      <div class="pcard"><span class="ic-h">Balance &amp; rate</span>
+        ${f('balance', 'Balance £')}
+        ${f('asOf', 'Balance on', { type: 'date' })}
+        ${f('rate', 'Interest rate % (AER)')}
+        ${f('matures', 'Fixed until / matures', { type: 'date' })}
+        ${xc ? `<div class="mort-chip"><span class="chip ${xc[1]}">${esc(xc[0])}</span></div>` : ''}
+      </div>
+    </div>
+    ${bal && rate ? `<p class="mort-note" style="margin-top:10px">About ${esc(money(bal * rate / 100, true))} interest a year (${esc(money(bal * rate / 1200))} a month) at ${esc(String(rate))}%, before any tax.</p>` : ''}
+    ${filesHtml('sav|' + a.id, a.files)}
+  </div>`;
+}
+function viewSavings() {
+  const sv = savDoc(), all = sv.accounts, owners = savOwners(all);
+  const used = [...new Set(all.map(a => a.owner || ''))];
+  const flt = used.includes(S.savFor) ? S.savFor : null;
+  const list = flt == null ? all : all.filter(a => (a.owner || '') === flt);
+  const tot = sum(list, a => a.balance), int = sum(list, a => (Number(a.balance) || 0) * (Number(a.rate) || 0) / 100);
+  const next = list.filter(a => a.matures && daysUntil(a.matures) >= 0).sort((a, b) => a.matures.localeCompare(b.matures))[0];
+  const dates = list.map(a => a.asOf).filter(Boolean).sort();
+  let h = `<div class="monthbar"><h2>Savings</h2></div><datalist id="sav-owners">${owners.map(o => `<option value="${esc(o)}">`).join('')}</datalist>`;
+  if (!all.length) return h + '<div class="empty">No savings accounts yet. <button class="btn small" data-act="sav-add">Add account</button> and fill in who it\'s for, the provider, the balance and the rate.</div>';
+  if (used.length > 1) h += `<div class="sav-filter" role="group" aria-label="Show savings for">${[['', 'Everyone', null], ...used.slice().sort((a, b) => owners.indexOf(a) - owners.indexOf(b)).map(o => [o, o || 'Not set', o])].map(([v, l, k]) => `<button class="sf${(k === null ? flt == null : flt === k) ? ' on' : ''}" data-act="sav-for" data-v="${esc(k === null ? '*' : v)}" aria-pressed="${(k === null ? flt == null : flt === k)}">${esc(l)}</button>`).join('')}</div>`;
+  h += `<section class="kpis" aria-label="Savings summary">
+    <div class="kpi"><span class="lab">Total saved${flt != null ? ' · ' + esc(flt || 'Not set') : ''}</span><span class="val">${esc(money(tot, true))}</span><span class="sub">${list.length} account${list.length === 1 ? '' : 's'}${dates.length ? ` · latest balance ${esc(fmtDate(dates[dates.length - 1]))}` : ''}</span></div>
+    <div class="kpi"><span class="lab">Interest a year</span><span class="val pos">${esc(money(int, true))}</span><span class="sub">About ${esc(money(int / 12, true))} a month, before tax</span></div>
+    <div class="kpi"><span class="lab">Average rate</span><span class="val">${tot ? (int / tot * 100).toFixed(2) + '%' : '—'}</span><span class="sub">Weighted by balance</span></div>
+    <div class="kpi"><span class="lab">Next to mature</span><span class="val">${next ? esc(fmtDate(next.matures)) : '—'}</span><span class="sub">${next ? esc([next.name, next.owner].filter(Boolean).join(' · ')) : 'No fixed dates'}</span></div>
+  </section>`;
+  // who it's for
+  if (flt == null && used.length > 1) {
+    const by = used.map(o => ({ o, t: sum(all.filter(a => (a.owner || '') === o), a => a.balance) })).sort((a, b) => b.t - a.t);
+    h += `<section class="panel home-sec${collCls('sav-who')}"><div class="panel-h">${collH('sav-who', 'Who it\'s for', `${by.length} people`)}</div>
+      <div class="coll-body"><div class="sav-who">${by.map(x => `<div class="sav-who-r"><span>${esc(x.o || 'Not set')}</span><div class="mbar"><i style="width:${tot ? (x.t / tot * 100).toFixed(1) : 0}%"></i></div><b>${esc(money(x.t, true))}</b><small>${tot ? (x.t / tot * 100).toFixed(0) : 0}%</small></div>`).join('')}</div></div></section>`;
+  }
+  const ends = iso => { if (!iso) return ''; const d = parseISO(iso); return ` (Matures: ${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()})`; };
+  const sorted = list.slice().sort((a, b) => (owners.indexOf(a.owner) - owners.indexOf(b.owner)) || (Number(b.balance) || 0) - (Number(a.balance) || 0));
+  h += `<section class="panel home-sec loans-panel${collCls('sav-accts')}"><div class="panel-h">${collH('sav-accts', 'Accounts', `${list.length} account${list.length === 1 ? '' : 's'}`)}
+      <button class="btn small right" data-act="sav-add">Add account</button></div>
+    <div class="coll-body">${list.length ? `<div class="loan-list">${sorted.map(a => { const k = 'sav:' + a.id, open = isOpen(k), xc = savChip(a.matures); return `<div class="loan-item${open ? ' open' : ''}" data-sav="${esc(a.id)}">
+        <button type="button" class="loan-row" data-act="open-t" data-k="${esc(k)}" aria-expanded="${open}">
+          <span class="loan-ic">${PIGGY_IC}</span>
+          <span class="loan-sum"><b>${esc(a.name || 'Savings')}:</b> ${esc(money(Number(a.balance) || 0, true))}${a.rate != null && a.rate !== '' ? ` @ ${esc(a.rate)}%` : ''}${a.type ? ' ' + esc(a.type) : ''} <span class="muted">${a.owner ? '· ' + esc(a.owner) : ''}${esc(ends(a.matures))}</span></span>
+          ${xc && xc[1] !== 'good' ? `<span class="chip ${xc[1]}">${esc(xc[0])}</span>` : ''}
+          ${CHEV}</button>
+        ${open ? `<div class="loan-body">${savCard(a, owners)}</div>` : ''}</div>`; }).join('')}</div>`
+      : '<div class="empty">No accounts for this person.</div>'}</div>
+  </section>`;
+  h += '<p class="hint">Balances are what you enter: update them from a statement or app now and then, along with the <b>Balance on</b> date. Interest figures are estimates at today\'s rate.</p>';
+  return h;
+}
+
 /* ---------- render ---------- */
 /* ---------- Home: big purchases, warranties and boiler services ---------- */
 const HOME_CATS = ['Appliance', 'Electronics', 'Furniture', 'Heating', 'Garden', 'Tools', 'Car & bike', 'Jewellery & watches', 'Other'];
@@ -1878,7 +1974,7 @@ $('#svc-form').addEventListener('submit', async e => {
   try { await saveHome(); toast(isNew ? `Service logged. Next due ${fmtDate(boilerNext(h))}.` : 'Service saved.'); } catch {}
 });
 
-const ROUTES = { overview: viewOverview, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage }; // Budget merged into Overview; Transactions tab removed
+const ROUTES = { overview: viewOverview, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage, savings: viewSavings }; // Budget merged into Overview; Transactions tab removed
 const route = () => { const r = location.hash.replace('#', ''); return ROUTES[r] ? r : 'overview'; };
 function timeAgo(iso) {
   if (!iso) return '';
@@ -2235,6 +2331,25 @@ document.addEventListener('click', async e => {
     mo.items.push(m); S.mortgages = mo; render();
     const nm = document.querySelector(`.mort-name[data-id="${m.id}"]`); if (nm) { nm.focus(); nm.select(); }
     try { await saveFin('mortgages'); toast('Mortgage added. Fill in its details.'); } catch {}
+  } else if (act === 'sav-add') {
+    const sv = savDoc(); const fl = S.savFor && S.savFor !== '*' ? S.savFor : null;
+    const a = { id: uid(), name: sv.accounts.length ? `Account ${sv.accounts.length + 1}` : 'Savings', owner: fl };
+    sv.accounts.push(a); setColl('open:sav:' + a.id, true); setColl('sav-accts', false); S.savings = sv; render();
+    const nm = document.querySelector(`.mort-name[data-f="name"][data-id="${a.id}"]`); if (nm) { nm.focus(); nm.select(); }
+    try { await saveFin('savings'); toast('Account added. Fill in its details.'); } catch {}
+  } else if (act === 'del-sav') {
+    const did = el.dataset.did;
+    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
+    S.armedDelete = null;
+    const sv = savDoc(); const a = sv.accounts.find(x => x.id === el.dataset.id);
+    sv.accounts = sv.accounts.filter(x => x.id !== el.dataset.id); S.savings = sv; render();
+    try { await saveFin('savings'); toast(a && a.files && a.files.length ? 'Account deleted. Its files are still in OneDrive › Dashboard › Receipts.' : 'Account deleted.'); } catch {}
+  } else if (act === 'sav-for') {
+    S.savFor = el.dataset.v === '*' ? null : el.dataset.v; render();
+  } else if (act === 'go-sav') {
+    const id = el.dataset.id; setColl('sav-accts', false); setColl('open:sav:' + id, true); S.savFor = null;
+    if (location.hash !== '#savings') location.hash = '#savings'; else render();
+    setTimeout(() => { const it = document.querySelector(`.loan-item[data-sav="${id}"]`); if (it) { it.scrollIntoView({ block: 'center' }); it.classList.add('flash'); } }, 250);
   } else if (act === 'go-note') {
     const id = el.dataset.id; setColl('home-other', false); setColl('note:' + id, false);
     if (location.hash !== '#home') location.hash = '#home'; else render();
@@ -2399,7 +2514,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'retry') {
     location.reload();
   } else if (act === 'backup') {
-    const data = JSON.stringify({ kind: 'household-finances-backup', exportedAt: new Date().toISOString(), budget: S.budget, account: S.account, insurance: S.insurance, pensions: S.pensions, paid: S.paid, home: S.home, layout: S.layout, mortgages: S.mortgages, months: S.months }, null, 1);
+    const data = JSON.stringify({ kind: 'household-finances-backup', exportedAt: new Date().toISOString(), budget: S.budget, account: S.account, insurance: S.insurance, pensions: S.pensions, paid: S.paid, home: S.home, layout: S.layout, mortgages: S.mortgages, savings: S.savings, months: S.months }, null, 1);
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
     a.download = `finances-backup-${todayISO()}.json`; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000); toast('Backup downloaded.');
@@ -2442,6 +2557,17 @@ document.addEventListener('change', async e => {
     m[f] = v === '' ? null : v; S.mortgages = mo; S.pendingRender = true;
     const names = { propertyId: 'Property', name: 'Name', start: 'Start date', opening: 'Opening balance', term: 'Term', monthly: 'Monthly payment', rateName: 'Rate name', rate: 'Rate', rateExpiry: 'Rate end date', lender: 'Lender', accountNo: 'Account number', productFee: 'Product fee', ercPct: 'Early repayment charge', allowPct: 'Overpayment allowance', propertyValue: 'Property value', valuedOn: 'Valuation date' };
     try { await saveFin('mortgages'); toast(`${names[f] || 'Mortgage'} saved.`); } catch {}
+  } else if (t.dataset.act === 'sav-f') {
+    const sv = savDoc(); const a = sv.accounts.find(x => x.id === t.dataset.id); if (!a) return;
+    const f = t.dataset.f; let v = t.value.trim();
+    if (f === 'name' && !v) { t.value = a.name || 'Savings'; return; }
+    if (f === 'balance' || f === 'rate') v = v === '' ? null : Math.max(0, Number(v));
+    if (f === 'accountNo') v = v.toUpperCase();
+    a[f] = v === '' ? null : v;
+    if (f === 'balance' && !t.closest('.loan').querySelector('[data-f="asOf"]').value) a.asOf = todayISO(); // a new balance is as of today unless you say otherwise
+    S.savings = sv; S.pendingRender = true;
+    const names = { name: 'Name', owner: 'Who it\'s for', provider: 'Provider', type: 'Account type', accountNo: 'Account number', balance: 'Balance', asOf: 'Balance date', rate: 'Interest rate', matures: 'Maturity date' };
+    try { await saveFin('savings'); toast(`${names[f] || 'Account'} saved.`); } catch {}
   } else if (t.dataset.act === 'note-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; const n = (h.notes || []).find(x => x.id === t.dataset.id); if (!n) return;
     const f = t.dataset.f; n[f] = f === 'text' ? t.value.replace(/\s+$/, '') : (t.value.trim() || null);
