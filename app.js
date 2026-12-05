@@ -36,6 +36,9 @@ const CONFIG = {
 };
 const DOCS = ['budget', 'account', 'insurance', 'pensions', 'paid', 'home', 'layout', 'mortgages', 'savings'];
 const LS_KEY = 'household-finances-cache-v1', FILE_KEY = 'household-finances-file-v1';
+// which Microsoft account signed in on this device, so the page can sign it back in by itself (kept only on this device)
+const HINT_KEY = 'household-finances-signin-hint', AUTO_KEY = 'household-finances-auto-signin';
+const signinHint = () => { try { return localStorage.getItem(HINT_KEY) || ''; } catch { return ''; } };
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const G = { msal: null, account: null, driveId: null, itemId: null, etag: null, saving: null, pending: null };
 
@@ -1964,9 +1967,10 @@ document.addEventListener('click', async e => {
     S.paid = p; render();
     try { await saveFin('paid'); toast(S.txns ? 'Ticks cleared. Payments seen in the bank stay ticked.' : 'All payments unticked for this month.'); } catch {}
   } else if (act === 'signin') {
-    G.msal.loginRedirect({ scopes: CONFIG.scopes, prompt: 'select_account' });
+    const hint = signinHint(); // go straight to your account; the account picker only for a first sign-in
+    G.msal.loginRedirect(hint ? { scopes: CONFIG.scopes, loginHint: hint } : { scopes: CONFIG.scopes, prompt: 'select_account' });
   } else if (act === 'signout') {
-    try { localStorage.removeItem(LS_KEY); localStorage.removeItem(FILE_KEY); } catch {}
+    try { localStorage.removeItem(LS_KEY); localStorage.removeItem(FILE_KEY); localStorage.removeItem(HINT_KEY); } catch {} // signing out stops the automatic sign-in too
     G.msal.logoutRedirect({ account: G.account, postLogoutRedirectUri: location.origin + location.pathname });
   } else if (act === 'setup-create') {
     el.disabled = true; setupMsg('Creating your data file in OneDrive…');
@@ -2128,11 +2132,22 @@ async function boot() {
   try { if (G.msal.initialize) await G.msal.initialize(); const res = await G.msal.handleRedirectPromise(); G.account = (res && res.account) || G.msal.getAllAccounts()[0] || null; }
   catch (e) { G.account = G.msal.getAllAccounts()[0] || null; }
   if (!G.account) {
+    // The saved sign-in only lasts while the browser (or the iPhone app) stays open. If this device signed in before,
+    // go to Microsoft straight away: while you're still signed in there ("Stay signed in"), it sends you back with
+    // nothing to type. Tried once per session, so a cancelled or failed attempt shows the button instead of looping.
+    const hint = signinHint(); let tried = false;
+    try { tried = sessionStorage.getItem(AUTO_KEY) === '1'; } catch {}
+    if (hint && !tried) {
+      try { sessionStorage.setItem(AUTO_KEY, '1'); } catch {}
+      screen('<h2>Household Finances</h2><p class="muted">Signing you back in…</p>');
+      try { await G.msal.loginRedirect({ scopes: CONFIG.scopes, loginHint: hint }); return; } catch (e) { /* fall through to the button */ }
+    }
     S.mode = 'signin';
     screen(`<h2>Household Finances</h2><p class="muted">Sign in with your Microsoft account to open your data file in OneDrive. Your figures stay in your OneDrive; this page stores nothing else.</p>
       <button class="btn primary" data-act="signin">Sign in with Microsoft</button>`);
     return;
   }
+  try { sessionStorage.removeItem(AUTO_KEY); if (G.account.username) localStorage.setItem(HINT_KEY, G.account.username); } catch {}
   $('#signout-btn').hidden = $('#signout-sep').hidden = false;
   loadLocal(); // show the last copy straight away while OneDrive loads
   try {
