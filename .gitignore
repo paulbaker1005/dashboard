@@ -15,3 +15,7 @@ Receipts/
 receipts/
 # balance feed from Zoho (copied in by the scheduled task)
 *.csv
+# Zoho script and secrets never go to GitHub
+zoho_balance.py
+*.env
+.env
