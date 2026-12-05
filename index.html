@@ -269,6 +269,12 @@ td input.n{text-align:right;width:90px}
 .loan-sum{min-width:0}
 .loan-sum .muted,.ms-row .muted{color:var(--muted);font-weight:400}
 .loan-body{padding:4px 0 14px}
+.cyc-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 8px}
+.cyc-btn{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--accent-soft);color:var(--fg);font:inherit;font-size:13px;font-weight:600;border-radius:999px;padding:4px 12px;cursor:pointer}
+.cyc-btn svg{width:13px;height:13px;color:var(--muted)}
+.cyc-hint{font-size:12px;color:var(--muted)}
+.bill .name small.late{color:var(--warn);font-weight:600}
+.group-in .amt.pos{color:var(--good)}
 .bal-range{display:flex;gap:4px}
 .bal-range .sf{font-size:12px;padding:3px 10px}
 .feed-warn{background:var(--warn-soft);color:var(--fg);border-radius:10px;padding:8px 12px;font-size:13px;margin:0 0 10px}
@@ -648,8 +654,23 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
       <div class="field"><label for="inc-monthly">Take-home per month (£)</label><input id="inc-monthly" type="number" step="0.01" inputmode="decimal" required></div>
       <div class="field"><label for="inc-annual">Annual salary (£, optional)</label><input id="inc-annual" type="number" step="1" inputmode="decimal"></div>
     </div>
+    <div class="field"><label for="inc-day">Usually in by day (1–31)</label><input id="inc-day" type="number" min="1" max="31" inputmode="numeric" placeholder="e.g. 30"></div>
     <div class="sheet-actions">
       <button type="button" class="btn ghost danger" id="inc-del" data-act="inc-del" style="margin-right:auto">Delete income</button>
+      <button type="button" class="btn" data-act="close-sheet">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</div>
+
+<div class="sheet-back" id="cycle-sheet" hidden>
+  <form class="sheet" id="cycle-form" autocomplete="off">
+    <h3>Pay month</h3>
+    <p class="note" id="cycle-note"></p>
+    <div class="field"><label for="cycle-day">Pay month starts on day (1–28)</label><input id="cycle-day" type="number" min="1" max="28" inputmode="numeric" placeholder="1 = calendar months"></div>
+    <p class="note">Each pay month starts with nothing ticked, so there's no need to clear the ticks. Payments due on or after this day count in the new pay month, even if they go out before your pay arrives.</p>
+    <div class="sheet-actions">
+      <button type="button" class="btn ghost" id="cycle-early" data-act="cycle-early" style="margin-right:auto">Pay came early</button>
       <button type="button" class="btn" data-act="close-sheet">Cancel</button>
       <button type="submit" class="btn primary">Save</button>
     </div>
@@ -971,6 +992,35 @@ function currentBalance() {
   const adj = sum(allTx().filter(t => t.source === 'manual' && (t.createdAt || '') > since), t => t.amount);
   return { value: Number(a.balance) + adj, adj, base: Number(a.balance), asOf: a.asOf, source: a.source };
 }
+/* ---------- pay month: runs from payday to the day before the next one ---------- */
+// With no start day set, a pay month is just the calendar month (how the dashboard always worked).
+// A pay month is named after the month it mostly covers: 27 Nov – 26 Dec is "December", so this
+// month's existing ticks carry straight over when you switch it on.
+const dim = (y, m) => new Date(y, m + 1, 0).getDate();
+const onDay = (y, m, d) => isoOf(new Date(y, m, Math.min(d, dim(y, m))));
+const cycleDay = () => Math.min(28, Math.max(1, Number(S.budget && S.budget.cycleDay) || 1));
+function baseCycle(iso) {
+  const cd = cycleDay(), d = parseISO(iso); let y = d.getFullYear(), m = d.getMonth();
+  if (d.getDate() < cd) { m--; if (m < 0) { m = 11; y--; } }
+  let ny = y, nm = m + 1; if (nm > 11) { nm = 0; ny++; }
+  const start = onDay(y, m, cd), mid = parseISO(start); mid.setDate(mid.getDate() + 15);
+  return { key: mkey(isoOf(mid)), start, base: start, next: onDay(ny, nm, cd), y, m, ny, nm };
+}
+const dayBefore = iso => { const d = parseISO(iso); d.setDate(d.getDate() - 1); return isoOf(d); };
+function payCycle(iso = todayISO()) {
+  const ov = (S.budget && S.budget.cycleStarts) || {};
+  let c = baseCycle(iso);
+  const n = baseCycle(c.next);
+  if (ov[n.key] && ov[n.key] <= iso) c = n; // pay came early: the next pay month has already started
+  c = Object.assign({}, c, { start: ov[c.key] && ov[c.key] < c.base ? ov[c.key] : c.base, early: !!(ov[c.key] && ov[c.key] < c.base) });
+  const nn = baseCycle(c.next), nextStart = ov[nn.key] && ov[nn.key] < nn.base ? ov[nn.key] : nn.base;
+  c.end = dayBefore(nextStart); c.nextKey = nn.key; c.on = cycleDay() > 1;
+  c.label = `${parseISO(c.key + '-01').toLocaleDateString('en-GB', { month: 'long' })}${c.on ? ' pay month' : ''} · ${fmtDate(c.start, { day: 'numeric', month: 'short' })} – ${fmtDate(c.end, { day: 'numeric', month: 'short' })}`;
+  return c;
+}
+// when a payment or pay is expected in a pay month: days on or after the start day fall in its first month
+const expDate = (c, d) => !d ? null : (d >= cycleDay() && cycleDay() > 1) ? onDay(c.y, c.m, d) : cycleDay() > 1 ? onDay(c.ny, c.nm, d) : onDay(c.y, c.m, d);
+const lateDays = iso => iso ? Math.round((parseISO(todayISO()) - parseISO(iso)) / 864e5) : 0;
 // a payment counts as paid only when you tick it
 function paidState(item, k) { const m = S.paid && S.paid.months && S.paid.months[k]; return { paid: !!(m && m[item.id] === true) }; }
 function categories() { return [...items().map(i => i.name), ...GENERIC]; }
@@ -1034,23 +1084,27 @@ function balHistHtml() {
     </div></section>`;
 }
 function viewOverview() {
-  const k = S.viewMonth, cur = mkey(todayISO());
+  const cyc = payCycle(), k = cyc.key;
   const its = items();
   const incomes = (S.budget && S.budget.incomes) || [];
   const incomeTotal = sum(incomes, i => i.monthly);
   const planned = sum(its, i => i.amount);
-  const states = its.map(i => ({ i, st: paidState(i, k) }));
+  const states = its.map(i => ({ i, st: paidState(i, k), exp: expDate(cyc, i.day) }));
   const paidAmt = sum(states.filter(x => x.st.paid), x => x.i.amount);
   const toPay = planned - paidAmt;
   const bal = currentBalance();
+  // pay counts as still to come until you tick it as in
+  const pm = (S.paid && S.paid.months && S.paid.months[k]) || {};
+  const incs = incomes.map(inc => ({ inc, got: pm['inc:' + inc.id] === true, exp: expDate(cyc, inc.day) }));
+  const toCome = sum(incs.filter(x => !x.got && x.exp), x => x.inc.monthly); // only pay with a usual day set counts as still to come
 
-  // the Overview always shows this month
-  const net = bal ? bal.value - toPay : null;
+  // the Overview always shows the current pay month
+  const net = bal ? bal.value + toCome - toPay : null;
   let h = `<section class="kpis sticky" aria-label="Key figures">
       <div class="kpi hero"><span class="lab">Balance today</span><span class="val">${bal ? esc(money(bal.value)) : '—'}</span>
         <span class="sub">${bal ? esc((bal.source === 'feed' ? 'Nationwide feed ' : bal.source === 'bank' ? 'Bank sync ' : 'Set by hand ') + timeAgo(bal.asOf)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && bal.source === 'feed' && feedWarn(S.feed) ? ` <span class="chip warn" title="${esc(feedWarn(S.feed).long)}">${esc(feedWarn(S.feed).short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
-      <div class="kpi"><span class="lab">Still to pay this month</span><span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span></div>
-      <div class="kpi"><span class="lab">Left after bills</span><span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span><span class="sub">Balance minus what's still to go out</span></div>
+      <div class="kpi"><span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span><span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span></div>
+      <div class="kpi"><span class="lab">Left after bills</span><span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span><span class="sub">${toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
       <div class="kpi"><span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
     </section>`;
 
@@ -1058,7 +1112,19 @@ function viewOverview() {
   const groups = ['Spending', 'Savings', 'Bills'];
   const extra = [...new Set(its.map(i => i.group))].filter(g => !groups.includes(g));
   let led = `<section class="panel" aria-labelledby="led-h"><div class="panel-h"><h3 id="led-h">Regular Payments</h3><span class="right">${esc(money(paidAmt, true))} of ${esc(money(planned, true))} paid</span><button class="btn small ${S.armedClear ? 'danger' : ''}" data-act="clear-paid" title="Untick every payment for this month">${S.armedClear ? 'Tap again to clear' : 'Clear all'}</button><button class="btn small" data-act="edit-line" data-id="">Add line</button></div>
+    <div class="cyc-line"><button type="button" class="cyc-btn" data-act="cycle-open" title="Set when your pay month starts">${esc(cyc.label)}${PENCIL}</button>${cyc.early ? '<span class="chip">Pay came early</span>' : ''}${!cyc.on ? '<span class="cyc-hint">Paid at the end of the month? Set your pay month.</span>' : ''}</div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${paidAmt}"><span style="width:${planned ? (paidAmt / planned * 100).toFixed(1) : 0}%"></span></div>`;
+  if (incs.length) {
+    const nIn = incs.length;
+    led += `<div class="group group-in"><div class="group-h"><span>Coming in</span><span>${esc(money(sum(incs.filter(x => x.got), x => x.inc.monthly), true))} of ${esc(money(incomeTotal, true))} in</span></div>
+      <div class="group-items" style="--r3:${Math.max(1, Math.ceil(nIn / 3))};--r2:${Math.max(1, Math.ceil(nIn / 2))};--r1:${nIn}">${incs.map(({ inc, got, exp }, n) => {
+        const late = !got && exp && lateDays(exp) > 0;
+        return `<div class="bill ${got ? 'done' : ''}"><span></span>
+        <button class="tick ${got ? 'on' : ''}" data-act="toggle-inc" data-id="${esc(inc.id)}" aria-pressed="${got}" aria-label="${got ? 'Mark not in yet' : 'Mark as in'}: ${esc(inc.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+        <div class="name"><span>${esc(inc.name)}</span>${late ? `<small class="late">Not in yet · expected by ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : exp ? `<small>${got ? 'In' : 'By'} ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : got ? '' : '<small>Set the day it usually arrives to count it</small>'}</div>
+        <span class="amt pos">${esc(money(inc.monthly, true))}</span>
+        <button class="icon-btn" data-act="inc-edit" data-n="${n}" aria-label="Edit ${esc(inc.name)}" title="Edit">${PENCIL}</button></div>`; }).join('')}</div></div>`;
+  }
   if (!its.length) led += '<div class="empty">No regular payments yet. Use Add line.</div>';
   for (const g of [...groups, ...extra]) {
     const gs = states.filter(x => x.i.group === g); // kept in your order: drag the handles to change it
@@ -1067,11 +1133,12 @@ function viewOverview() {
     led += `<div class="group"><div class="group-h"><span>${esc(g)}</span><span>${esc(money(sum(gs, x => x.i.amount), true))}</span></div>
       <div class="group-items" data-sort-list="budget" data-group="${esc(g)}" style="--r3:${Math.max(1, Math.ceil(n / 3))};--r2:${Math.max(1, Math.ceil(n / 2))};--r1:${Math.max(1, n)}">`;
     if (!gs.length) led += '<div class="group-empty">No lines yet. Drag one here, or use Add line.</div>';
-    for (const { i, st } of gs) {
+    for (const { i, st, exp } of gs) {
+      const late = !st.paid && exp && lateDays(exp) > 3;
       led += `<div class="bill ${st.paid ? 'done' : ''}" data-sort-item="${esc(i.id)}">
         <button class="dh" data-drag="budget" aria-label="Move ${esc(i.name)}: drag, or use the up and down arrow keys" title="Drag to reorder">${GRIP}</button>
         <button class="tick ${st.paid ? 'on' : ''}" data-act="toggle-paid" data-id="${esc(i.id)}" aria-pressed="${st.paid}" aria-label="${st.paid ? 'Mark not paid' : 'Mark paid'}: ${esc(i.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${i.day ? `<small>${esc(ord(i.day))}</small>` : ''}${i.files && i.files.length ? (i.files.length === 1
+        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${late ? `<small class="late">Not ticked · due ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : exp ? `<small>${esc(cyc.on ? fmtDate(exp, { day: 'numeric', month: 'short' }) : ord(i.day))}</small>` : ''}${i.files && i.files.length ? (i.files.length === 1
           ? `<a class="clip-n" href="${esc(fileHref(i.files[0]))}" target="_blank" rel="noopener" title="Open ${esc(i.files[0].name)}" aria-label="Open ${esc(i.files[0].name)}">${CLIP}</a>`
           : `<button class="clip-n" data-act="edit-line" data-id="${esc(i.id)}" title="${i.files.length} files attached" aria-label="${i.files.length} files attached to ${esc(i.name)}">${CLIP}<b>${i.files.length}</b></button>`) : ''}</div>
         <span class="amt">${esc(money(i.amount, Number.isInteger(i.amount)))}</span>
@@ -2131,15 +2198,23 @@ function openInc(n) {
   const list = (S.budget && S.budget.incomes) || []; const inc = n === '' ? null : list[Number(n)];
   incCtx = { n: inc ? Number(n) : null, armed: false };
   $('#inc-title').textContent = inc ? 'Edit income' : 'Add income';
-  $('#inc-name').value = inc ? inc.name : ''; $('#inc-monthly').value = inc ? inc.monthly : ''; $('#inc-annual').value = inc && inc.annual != null ? inc.annual : '';
+  $('#inc-name').value = inc ? inc.name : ''; $('#inc-monthly').value = inc ? inc.monthly : ''; $('#inc-annual').value = inc && inc.annual != null ? inc.annual : ''; $('#inc-day').value = inc && inc.day ? inc.day : '';
   const del = $('#inc-del'); del.hidden = !inc; del.textContent = 'Delete income';
   openSheet('inc-sheet');
 }
+$('#cycle-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = $('#cycle-day').value, d = v === '' ? 1 : Math.min(28, Math.max(1, parseInt(v, 10) || 1));
+  const b = clone(S.budget) || { incomes: [], items: [] }; b.cycleDay = d > 1 ? d : null;
+  S.budget = b; closeSheets(); render();
+  try { await saveFin('budget'); toast(d > 1 ? `Pay months now start on the ${ord(d)}.` : 'Back to calendar months.'); } catch {}
+});
 $('#inc-form').addEventListener('submit', async e => {
   e.preventDefault(); if (!incCtx) return;
   const b = clone(S.budget) || { incomes: [], items: [] }; b.incomes = b.incomes || [];
   const vals = { name: $('#inc-name').value.trim() || 'Income', monthly: Math.round((parseFloat($('#inc-monthly').value) || 0) * 100) / 100,
-    annual: $('#inc-annual').value === '' ? null : Number($('#inc-annual').value) };
+    annual: $('#inc-annual').value === '' ? null : Number($('#inc-annual').value),
+    day: $('#inc-day').value ? Math.min(31, Math.max(1, parseInt($('#inc-day').value, 10))) : null };
   if (incCtx.n != null) Object.assign(b.incomes[incCtx.n], vals); else b.incomes.push(Object.assign({ id: uid() }, vals));
   const isNew = incCtx.n == null; S.budget = b; incCtx = null; closeSheets(); render();
   try { await saveFin('budget'); toast(isNew ? 'Income added.' : 'Income saved.'); } catch {}
@@ -2548,18 +2623,36 @@ document.addEventListener('click', async e => {
   } else if (act === 'close-sheet') { closeSheets();
   } else if (act === 'toggle-paid') {
     const it = items().find(i => i.id === el.dataset.id); if (!it) return;
-    const k = S.viewMonth, st = paidState(it, k);
+    const k = payCycle().key, st = paidState(it, k);
     const p = clone(S.paid) || { months: {} }; p.months = p.months || {};
     p.months[k] = p.months[k] || {};
     p.months[k][it.id] = !st.paid;
     S.paid = p; render();
     try { await saveFin('paid'); } catch {}
+  } else if (act === 'toggle-inc') {
+    const k = payCycle().key, id = 'inc:' + el.dataset.id;
+    const p = clone(S.paid) || { months: {} }; p.months = p.months || {}; p.months[k] = p.months[k] || {};
+    p.months[k][id] = p.months[k][id] !== true;
+    S.paid = p; render();
+    try { await saveFin('paid'); } catch {}
+  } else if (act === 'cycle-open') {
+    const c = payCycle();
+    $('#cycle-day').value = c.on ? cycleDay() : '';
+    $('#cycle-note').textContent = c.on ? `This pay month: ${fmtDate(c.start)} to ${fmtDate(c.end)}.` : 'Right now each month runs from the 1st. If you\'re paid at the end of the month, start it on the earliest day your pay usually arrives.';
+    const eb = $('#cycle-early'); eb.hidden = !c.on; eb.textContent = c.early ? 'Undo early start' : 'Pay came early: start the next pay month today';
+    openSheet('cycle-sheet');
+  } else if (act === 'cycle-early') {
+    const c = payCycle(), b = clone(S.budget) || { incomes: [], items: [] }; b.cycleStarts = Object.assign({}, b.cycleStarts);
+    if (c.early) delete b.cycleStarts[c.key]; else b.cycleStarts[c.nextKey] = todayISO();
+    S.budget = b; closeSheets(); render();
+    try { await saveFin('budget'); toast(c.early ? 'Early start undone.' : `${payCycle().label.split(' · ')[0]} has started.`); } catch {}
   } else if (act === 'clear-paid') {
     // two taps, so one stray tap can't wipe the month's ticks
     if (!S.armedClear) { S.armedClear = true; render(); setTimeout(() => { if (S.armedClear) { S.armedClear = false; render(); } }, 4000); return; }
     S.armedClear = false;
-    const k = S.viewMonth, p = clone(S.paid) || { months: {} }; p.months = p.months || {};
-    p.months[k] = {}; for (const i of items()) p.months[k][i.id] = false;
+    const k = payCycle().key, p = clone(S.paid) || { months: {} }; p.months = p.months || {};
+    const keepIn = Object.fromEntries(Object.entries(p.months[k] || {}).filter(([id]) => id.startsWith('inc:')));
+    p.months[k] = keepIn; for (const i of items()) p.months[k][i.id] = false;
     S.paid = p; render();
     try { await saveFin('paid'); toast('All payments unticked for this month.'); } catch {}
   } else if (act === 'signin') {
