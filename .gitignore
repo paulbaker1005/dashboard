@@ -13,3 +13,5 @@ Thumbs.db
 ~$*
 Receipts/
 receipts/
+# balance feed from Zoho (copied in by the scheduled task)
+*.csv

@@ -269,6 +269,11 @@ td input.n{text-align:right;width:90px}
 .loan-sum{min-width:0}
 .loan-sum .muted,.ms-row .muted{color:var(--muted);font-weight:400}
 .loan-body{padding:4px 0 14px}
+.bal-range{display:flex;gap:4px}
+.bal-range .sf{font-size:12px;padding:3px 10px}
+.feed-warn{background:var(--warn-soft);color:var(--fg);border-radius:10px;padding:8px 12px;font-size:13px;margin:0 0 10px}
+.feed-stats{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:10px}
+.feed-stats b{color:var(--fg);font-weight:600}
 .loan-row .chip{flex:none}
 .sav-filter{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-start;margin:-4px 0 14px}
 .sav-filter .sf{flex:0 0 auto}
@@ -872,6 +877,49 @@ async function loadRemote(quiet) {
   saveLocal(); S.mode = 'graph'; S.loadedFin = S.loadedMonths = true;
   setSync('Saved to OneDrive');
   render();
+  loadFeed(meta.parentReference);
+}
+/* ---------- Nationwide balance feed: balances.csv, copied into the Dashboard folder each morning ---------- */
+// the file comes from Zoho Books (timestamp,account,balance,currency). Zoho's own Petty Cash and Undeposited Funds
+// rows are ignored. The free plan has one bank feed, so every other account name is the Nationwide account,
+// even if it's renamed in Zoho later.
+const FEED_FILE = 'balances.csv', FEED_SYSTEM = ['petty cash', 'undeposited funds'];
+async function loadFeed(parent) {
+  try {
+    const p = parent || {}; if (!p.driveId || !p.id) return;
+    const r = await gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${FEED_FILE}:/content`, { cache: 'no-store' });
+    if (!r.ok) return; // no feed file yet: the balance stays as set by hand
+    S.feed = parseFeed(await r.text());
+    if (S.feed) render();
+  } catch {}
+}
+function feedTime(t) {
+  let m = String(t).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/);
+  if (m) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).getTime();
+  m = String(t).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}) (\d{1,2}):(\d{2})/); // after Excel has saved it
+  if (m) return new Date(+m[3], m[2] - 1, +m[1], +m[4], +m[5]).getTime();
+  return NaN;
+}
+function parseFeed(text) {
+  const cells = line => { const out = []; let cur = '', q = false; for (const ch of line) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(x => x.trim()); };
+  const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+  if (lines.length < 2) return null;
+  const hd = cells(lines[0]).map(x => x.toLowerCase()), ix = n => hd.indexOf(n);
+  const [it, ia, ib] = [ix('timestamp'), ix('account'), ix('balance')]; if (it < 0 || ia < 0 || ib < 0) return null;
+  let rows = lines.slice(1).map(cells).map(c => ({ t: feedTime(c[it]), name: c[ia] || '', v: Number(c[ib]) }))
+    .filter(r => isFinite(r.t) && isFinite(r.v) && !FEED_SYSTEM.includes(r.name.toLowerCase()))
+    .sort((a, b) => a.t - b.t);
+  const first = rows.findIndex(r => r.v !== 0); if (first < 0) return null;
+  rows = rows.slice(first); // readings of exactly £0 before the first real one were set-up runs
+  const last = rows[rows.length - 1];
+  let k = rows.length - 1; while (k > 0 && Math.abs(rows[k - 1].v - last.v) < 0.005) k--;
+  return { rows, last, name: last.name, ageH: (Date.now() - last.t) / 3.6e6, sameDays: Math.floor((last.t - rows[k].t) / 864e5), sameSince: rows[k].t };
+}
+function feedWarn(f) {
+  if (!f) return null;
+  if (f.ageH > 36) return { short: 'Feed not updated', long: `No new reading since ${fmtDate(isoOf(new Date(f.last.t)))}. Check the PC was on and the "Zoho balances" task ran.` };
+  if (f.sameDays >= 3) return { short: `Same for ${f.sameDays} days`, long: `The balance hasn't changed for ${f.sameDays} days. Nationwide's connection in Zoho Books may need reconnecting (Banking).` };
+  return null;
 }
 // your own file lives at the fixed address; a shared file is remembered once you've opened it
 async function locateOwnFile() {
@@ -915,7 +963,9 @@ const items = () => (S.budget && S.budget.items) || [];
 const allTx = () => Object.values(S.months).flatMap(m => (m && m.items) || []);
 
 function currentBalance() {
-  const a = S.account; if (!a) return null;
+  const f = S.feed; let a = S.account;
+  if (f && (!a || !a.asOf || f.last.t > Date.parse(a.asOf))) a = { balance: f.last.v, asOf: new Date(f.last.t).toISOString(), source: 'feed' };
+  if (!a) return null;
   const since = a.asOf || '';
   // payments you add after setting the balance adjust it until you next update the balance
   const adj = sum(allTx().filter(t => t.source === 'manual' && (t.createdAt || '') > since), t => t.amount);
@@ -941,7 +991,7 @@ function lineChart(rows, series, opts = {}) {
   const y = v => T + (H - T - B) * (1 - (v - lo) / ((hi - lo) || 1));
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label || 'Trend')}">`;
   for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) * i / 4, yy = y(v); s += `<line class="grid-l" x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}"/><text x="${L-6}" y="${yy+4}" text-anchor="end">${kfmt(v)}</text>`; }
-  rows.forEach((r, i) => { if (i === 0 || i === rows.length - 1 || rows.length <= 6) s += `<text x="${x(xs[i])}" y="${H-8}" text-anchor="${i === 0 ? 'start' : i === rows.length - 1 ? 'end' : 'middle'}">${esc(fmtDate(r.date, {month:'short', year:'2-digit'}))}</text>`; });
+  rows.forEach((r, i) => { if (i === 0 || i === rows.length - 1 || rows.length <= 6) s += `<text x="${x(xs[i])}" y="${H-8}" text-anchor="${i === 0 ? 'start' : i === rows.length - 1 ? 'end' : 'middle'}">${esc(fmtDate(r.date, opts.days ? {day:'numeric', month:'short'} : {month:'short', year:'2-digit'}))}</text>`; });
   series.forEach((se, si) => {
     const pts = rows.map((r, i) => [x(xs[i]), y(r[se.key])]);
     const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
@@ -969,6 +1019,20 @@ function barChart(rows, opts) {
 }
 
 /* ---------- views ---------- */
+function balHistHtml() {
+  const f = S.feed; if (!f) return '';
+  const days = {}; for (const r of f.rows) days[isoOf(new Date(r.t))] = r.v; // last reading of each day
+  const range = S.balRange || 90, from = isoOf(new Date(Date.now() - range * 864e5));
+  const rows = Object.entries(days).filter(([d]) => d >= from).map(([date, b]) => ({ date, b }));
+  const vals = rows.map(r => r.b), w = feedWarn(f), k = 'ov-bal';
+  return `<section class="panel home-sec${collCls(k)}"><div class="panel-h">${collH(k, 'Nationwide balance', `${money(f.last.v)} · ${timeAgo(new Date(f.last.t).toISOString())}`)}
+      <span class="right bal-range">${[30, 90, 365].map(n => `<button class="sf${range === n ? ' on' : ''}" data-act="bal-range" data-n="${n}" aria-pressed="${range === n}">${n === 365 ? '1 yr' : n + ' days'}</button>`).join('')}</span></div>
+    <div class="coll-body">
+      ${w ? `<p class="feed-warn">${esc(w.long)}</p>` : ''}
+      ${rows.length >= 2 ? lineChart(rows, [{ key: 'b', name: 'Balance at the end of each day', color: 'var(--c-bills)' }], { label: 'Nationwide balance over time', days: range <= 90 }) : '<div class="empty">The chart starts once there are readings on two different days.</div>'}
+      ${rows.length ? `<div class="feed-stats"><span>Low <b>${esc(money(Math.min(...vals)))}</b></span><span>High <b>${esc(money(Math.max(...vals)))}</b></span><span>Readings <b>${rows.length}</b></span><span class="muted">From the ${esc(f.name)} account in Zoho Books</span></div>` : ''}
+    </div></section>`;
+}
 function viewOverview() {
   const k = S.viewMonth, cur = mkey(todayISO());
   const its = items();
@@ -984,7 +1048,7 @@ function viewOverview() {
   const net = bal ? bal.value - toPay : null;
   let h = `<section class="kpis sticky" aria-label="Key figures">
       <div class="kpi hero"><span class="lab">Balance today</span><span class="val">${bal ? esc(money(bal.value)) : '—'}</span>
-        <span class="sub">${bal ? esc((bal.source === 'bank' ? 'Bank sync ' : 'Set by hand ') + timeAgo(bal.asOf)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
+        <span class="sub">${bal ? esc((bal.source === 'feed' ? 'Nationwide feed ' : bal.source === 'bank' ? 'Bank sync ' : 'Set by hand ') + timeAgo(bal.asOf)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && bal.source === 'feed' && feedWarn(S.feed) ? ` <span class="chip warn" title="${esc(feedWarn(S.feed).long)}">${esc(feedWarn(S.feed).short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
       <div class="kpi"><span class="lab">Still to pay this month</span><span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span></div>
       <div class="kpi"><span class="lab">Left after bills</span><span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span><span class="sub">Balance minus what's still to go out</span></div>
       <div class="kpi"><span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
@@ -1038,9 +1102,9 @@ function viewOverview() {
     </div></section>`;
 
 
-  const PANELS = { budget: led, split: splitHtml };
+  const PANELS = { budget: led, split: splitHtml, balhist: balHistHtml() };
   const withHandle = html => html.replace('<div class="panel-h">', `<div class="panel-h"><button class="dh" data-drag="ov" aria-label="Move this box: drag, or use the arrow keys" title="Drag to move this box">${GRIP}</button>`);
-  h += `<div class="ov-stack" data-sort-list="ov" data-col="order">${ovLayout().map(id => `<div class="ov-item" data-sort-item="${id}">${withHandle(PANELS[id])}</div>`).join('')}</div>`;
+  h += `<div class="ov-stack" data-sort-list="ov" data-col="order">${ovLayout().filter(id => PANELS[id]).map(id => `<div class="ov-item" data-sort-item="${id}">${withHandle(PANELS[id])}</div>`).join('')}</div>`;
   return h;
 }
 
@@ -1199,7 +1263,7 @@ function viewInsurance() {
 }
 const GRIP = '<svg width="12" height="16" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="3" r="1.6"/><circle cx="10" cy="3" r="1.6"/><circle cx="4" cy="9" r="1.6"/><circle cx="10" cy="9" r="1.6"/><circle cx="4" cy="15" r="1.6"/><circle cx="10" cy="15" r="1.6"/></svg>';
 function ovLayout() { // Overview boxes, top to bottom; drag the handles to reorder
-  const ids = ['split', 'budget'];
+  const ids = ['split', 'budget', 'balhist'];
   const l = (S.layout && S.layout.overview) || {};
   const order = (Array.isArray(l.order) ? l.order : []).filter(id => ids.includes(id));
   for (const id of ids) if (!order.includes(id)) order.push(id);
@@ -2346,6 +2410,8 @@ document.addEventListener('click', async e => {
     try { await saveFin('savings'); toast(a && a.files && a.files.length ? 'Account deleted. Its files are still in OneDrive › Dashboard › Receipts.' : 'Account deleted.'); } catch {}
   } else if (act === 'sav-for') {
     S.savFor = el.dataset.v === '*' ? null : el.dataset.v; render();
+  } else if (act === 'bal-range') {
+    S.balRange = Number(el.dataset.n) || 90; render();
   } else if (act === 'go-sav') {
     const id = el.dataset.id; setColl('sav-accts', false); setColl('open:sav:' + id, true); S.savFor = null;
     if (location.hash !== '#savings') location.hash = '#savings'; else render();
@@ -2449,7 +2515,7 @@ document.addEventListener('click', async e => {
     try { await saveFin('budget'); toast('Budget line deleted.'); } catch {}
   } else if (act === 'open-sync') {
     const a = S.account, bal = currentBalance();
-    $('#sync-status').textContent = a ? `Balance ${money(bal.value)} · ${a.source === 'bank' ? 'last bank sync' : 'set by hand'} ${timeAgo(a.asOf)}.` : 'No balance set yet.';
+    $('#sync-status').textContent = bal ? `Balance ${money(bal.value)} · ${bal.source === 'feed' ? 'from the Nationwide feed' : bal.source === 'bank' ? 'last bank sync' : 'set by hand'} ${timeAgo(bal.asOf)}.${S.feed ? ' The feed updates each morning; a balance you enter here is used until the next reading after it.' : ''}` : 'No balance set yet.';
     $('#bal-amount').value = bal ? bal.value.toFixed(2) : '';
     openSheet('sync-sheet');
   } else if (act === 'renew-edit') {
