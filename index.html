@@ -271,12 +271,6 @@ td input.n{text-align:right;width:90px}
 .loan-body{padding:4px 0 14px}
 .bill .name small.bank{display:flex;align-items:center;gap:4px;color:var(--good)}
 .bill .name small.bank.late{color:var(--warn)}
-.tx-sub{margin-top:14px}
-.tx-tbl td{padding:6px 8px;font-size:13px;vertical-align:top}
-.tx-tbl .tx-d{min-width:0;overflow-wrap:anywhere}
-.tx-tbl .tx-d small{display:block;color:var(--muted);font-size:11px}
-.tx-tbl .tx-m{text-align:right;white-space:nowrap}
-.tx-tbl .pos{color:var(--good)}
 .match-note{margin-top:-4px}
 .cyc-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 8px}
 .cyc-btn{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--accent-soft);color:var(--fg);font:inherit;font-size:13px;font-weight:600;border-radius:999px;padding:4px 12px;cursor:pointer}
@@ -1162,15 +1156,6 @@ function bankNote(t, budget, inc) {
   return `<small class="bank${off && !inc ? ' late' : ''}" title="${esc(tip)}">${BANK_IC}${inc ? 'In' : 'Paid'} ${esc(shortD(t.date))}${off ? ` · ${esc(money(a))}` : ''}</small>`;
 }
 const BANK_IC = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 10l9-6 9 6M5 10v8M19 10v8M9 10v8M15 10v8M3 20h18"/></svg>';
-function txListHtml(cyc, mt) {
-  const list = (S.txns || []).filter(t => t.date >= cyc.start && t.date <= cyc.end).sort((a, b) => b.date.localeCompare(a.date) || a.amt - b.amt);
-  if (!S.txns) return '';
-  const k = 'tx-list', open = isOpen(k), nm = list.filter(t => mt.byTx[t.id]).length;
-  return `<div class="msub tx-sub${open ? '' : ' collapsed'}"><h3 class="coll-h"><button type="button" data-act="open-t" data-k="${k}" aria-expanded="${open}">${CHEV}<span>In the bank this pay month</span><small>${list.length} transactions · ${nm} matched</small></button></h3>
-    ${open ? `<div class="coll-body">${list.length ? `<div class="tbl-wrap"><table class="hist tx-tbl"><tbody>${list.map(t => { const l = mt.byTx[t.id];
-      return `<tr><td class="nowrap">${esc(shortD(t.date))}</td><td class="tx-d" title="${esc(t.desc)}">${esc(t.payee || t.desc)}${t.payee && t.desc ? `<small>${esc(t.desc)}</small>` : ''}</td><td class="num nowrap ${t.amt > 0 ? 'pos' : ''}">${esc(signed(t.amt))}</td><td class="tx-m">${l ? `<span class="chip good">${esc(l.name)}</span>` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>
-      <p class="hint" style="margin:8px 0 0">To match one that shows "—", open the payment's pencil and add a word from its description under <b>Matches</b>.</p>` : '<div class="empty">No transactions in this pay month yet.</div>'}</div>` : ''}</div>`;
-}
 function viewOverview() {
   const cyc = payCycle(), k = cyc.key;
   const its = items();
@@ -1236,7 +1221,7 @@ function viewOverview() {
     }
     led += '</div></div>';
   }
-  led += txListHtml(cyc, mt) + '</section>';
+  led += '</section>';
 
   // right column
   const split = ['Bills', 'Savings', 'Spending'].map(g => ({ g, v: sum(its.filter(i => i.group === g), i => i.amount) }));
