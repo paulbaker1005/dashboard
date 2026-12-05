@@ -322,6 +322,8 @@ td input.n{text-align:right;width:90px}
 .coll-h button:hover svg,.coll-ic:hover svg{color:var(--fg)}
 .home-sec.collapsed>.panel-h .coll-h svg,.note-card.collapsed .coll-ic svg{transform:rotate(-90deg)}
 .collapsed>.coll-body{display:none}
+.panel.collapsed>.panel-h .coll-h svg{transform:rotate(-90deg)}
+tr.editing td{background:var(--accent-soft)}
 .home-sec.collapsed>.panel-h{margin-bottom:0}
 .home-sec.collapsed .home-search{display:none}
 .home-sec.collapsed .home-search+.btn{margin-left:auto}
@@ -500,7 +502,8 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
   .bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:7;background:var(--surface);border-top:1px solid var(--line);padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px));justify-content:space-around}
   .bottomnav a{flex:1;text-align:center;padding:8px 2px;border-radius:10px;font-size:12px;color:var(--muted);text-decoration:none;font-weight:500}
   .bottomnav a[aria-current="page"]{color:var(--fg);background:var(--accent-soft)}
-  .fab{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+  /* phones: Update sits under the balance instead of over the label */
+  .kpi.hero .tile-btn{position:static;align-self:flex-start;margin-top:4px;padding:1px 8px;font-size:10px}
   .toast{bottom:calc(140px + env(safe-area-inset-bottom,0px))}
   .kpi .val{font-size:22px}
   /* compact pinned strip on phones: four small tiles in one row */
@@ -549,10 +552,6 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
   <a href="#overview">Overview</a><a href="#insurance">Cover</a><a href="#home">Home</a><a href="#mortgage">Mortgage</a><a href="#savings">Savings</a><a href="#pensions">Pension</a>
 </nav>
 
-<button class="fab" data-act="open-add" aria-label="Add a payment in or out">
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-  Add payment
-</button>
 
 <!-- Add payment sheet -->
 <div class="sheet-back" id="add-sheet" hidden>

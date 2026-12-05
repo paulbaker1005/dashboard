@@ -392,7 +392,7 @@ function viewOverview() {
   // ledger
   const groups = ['Spending', 'Savings', 'Bills'];
   const extra = [...new Set(its.map(i => i.group))].filter(g => !groups.includes(g));
-  let led = `<section class="panel" aria-labelledby="led-h"><div class="panel-h"><h3 id="led-h">Regular Payments</h3><span class="right">${esc(money(paidAmt, true))} of ${esc(money(planned, true))} paid</span><button class="btn small ${S.armedClear ? 'danger' : ''}" data-act="clear-paid" title="Untick every payment for this month">${S.armedClear ? 'Tap again to clear' : 'Clear all'}</button><button class="btn small" data-act="edit-line" data-id="">Add line</button></div>
+  let led = `<section class="panel" aria-labelledby="led-h"><div class="panel-h"><h3 id="led-h">Regular Payments</h3><span class="right">${esc(money(paidAmt, true))} of ${esc(money(planned, true))} paid</span><button class="btn small ${S.armedClear ? 'danger' : ''}" data-act="clear-paid" title="Untick every payment for this month">${S.armedClear ? 'Tap again to clear' : 'Clear all'}</button><button class="btn small" data-act="open-add" title="Add a one-off payment in or out">+ Payment</button><button class="btn small" data-act="edit-line" data-id="">Add line</button></div>
     <div class="cyc-line"><button type="button" class="cyc-btn" data-act="cycle-open" title="Set when your pay month starts">${esc(cyc.label)}${PENCIL}</button>${cyc.early ? '<span class="chip">Pay came early</span>' : ''}${!cyc.on ? '<span class="cyc-hint">Paid at the end of the month? Set your pay month.</span>' : ''}</div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${paidAmt}"><span style="width:${planned ? (paidAmt / planned * 100).toFixed(1) : 0}%"></span></div>`;
   if (incs.length) {
@@ -590,24 +590,6 @@ function viewInsurance() {
     ${list.length > (booked ? 3 : 2) ? `<p class="hint">${list.length - (booked ? 3 : 2)} older ${key === 'house' ? 'house' : 'car'} policies are kept on record.</p>` : ''}
   </div></section>`;
 
-  // Trinity service charge
-  const tri = (ins.trinity || []).slice().sort((a, b) => b.year - a.year || String(a.id).localeCompare(String(b.id)));
-  const triYears = [...new Set(tri.map(c => c.year))].sort();
-  const triBars = triYears.map(y => ({ label: String(y), short: "'" + String(y).slice(2), v: sum(tri.filter(c => c.year === y), c => c.amount) }));
-  const triLast = triBars[triBars.length - 1], triPrev = triBars[triBars.length - 2];
-  h += `<section class="panel"><div class="panel-h"><h3>Trinity service charge</h3><span class="right">${triLast ? `${esc(triLast.label)}: <b>${esc(money(triLast.v))}</b>${triPrev && triPrev.v ? ` · ${((triLast.v - triPrev.v) / triPrev.v * 100).toFixed(1)}% on ${esc(triPrev.label)}` : ''}` : ''}</span></div>
-      ${triBars.length >= 2 ? `<div class="fp-chart">${barChart(triBars, { label: 'Trinity service charge per year' })}</div>` : ''}
-      ${tri.length ? `<div class="tbl-wrap"><table class="hist"><thead><tr><th>Year</th><th>Type</th><th class="num">Amount</th><th>Note</th><th></th></tr></thead><tbody>
-        ${tri.map(c => { const did = 'tri:' + c.id, armed = S.armedDelete === did; return `<tr><td>${esc(c.year)}</td><td>${esc(c.kind || 'Charge')}</td><td class="num nowrap">${esc(money(c.amount))}</td><td>${esc(c.note || '')}</td>
-          <td class="num"><button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-tri" data-id="${esc(c.id)}" data-did="${esc(did)}" aria-label="Delete ${esc(c.year)} charge" title="Delete">${armed ? 'Delete?' : TRASH}</button></td></tr>`; }).join('')}
-      </tbody></table></div>` : '<div class="empty">No charges yet. Add the first one below.</div>'}
-      <form id="tri-form" class="tri-form" autocomplete="off">
-        <label class="date-f"><span>Year</span><input id="tri-year" type="number" min="2000" max="2100" value="${new Date().getFullYear()}" required></label>
-        <label class="date-f"><span>Amount (£)</span><input id="tri-amount" type="number" step="0.01" inputmode="decimal" required placeholder="0.00"></label>
-        <label class="date-f"><span>Type</span><select id="tri-kind"><option>Annual charge</option><option>Ad hoc</option><option>Credit / refund</option></select></label>
-        <label class="date-f tri-note"><span>Note</span><input id="tri-note" maxlength="80" placeholder="Optional"></label>
-        <button class="btn primary" type="submit">Add charge</button>
-      </form></section>`;
   return h;
 }
 const GRIP = '<svg width="12" height="16" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="3" r="1.6"/><circle cx="10" cy="3" r="1.6"/><circle cx="4" cy="9" r="1.6"/><circle cx="10" cy="9" r="1.6"/><circle cx="4" cy="15" r="1.6"/><circle cx="10" cy="15" r="1.6"/></svg>';
@@ -1120,8 +1102,9 @@ document.addEventListener('submit', async e => {
 function viewPensions() {
   const pz = S.pensions;
   if (!pz) return '<div class="empty">Pension records will appear here once loaded.</div>';
-  const rows = (pz.rows || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+  const rows = (pz.rows || []).map((r, i) => ({ ...r, _i: i })).sort((a, b) => a.date.localeCompare(b.date));
   const last = rows[rows.length - 1], prev = rows[rows.length - 2];
+  const ed = S.penEdit != null ? (pz.rows || [])[S.penEdit] : null;
   const gain = last ? last.value - last.paidIn : 0;
   let h = `<div class="monthbar"><h2>Pension · ${esc(pz.provider || '')}</h2></div>`;
   if (last) h += `<section class="kpis">
@@ -1133,16 +1116,18 @@ function viewPensions() {
   h += `<div class="grid"><div class="col"><section class="panel"><div class="panel-h"><h3>Value against money paid in</h3></div>
     ${lineChart(rows, [{key:'value', name:'Value', color:'var(--c-bills)'}, {key:'paidIn', name:'Paid in', color:'var(--c-sav)', dash:1}], {label:'Pension value and money paid in over time'})}
     ${pz.note ? `<p class="muted" style="font-size:12px;margin:10px 0 0">${esc(pz.note)}</p>` : ''}</section>
-    <section class="panel"><div class="panel-h"><h3>Valuations</h3></div><div class="tbl-wrap"><table><thead><tr><th>Date</th><th class="num">Monthly</th><th class="num">Paid in</th><th class="num">Value</th><th class="num">Profit</th><th class="num">%</th></tr></thead><tbody>
-    ${rows.slice().reverse().map(r => `<tr><td>${esc(fmtDate(r.date))}</td><td class="num">${esc(money(r.monthly, true))}</td><td class="num">${esc(money(r.paidIn, true))}</td><td class="num">${esc(money(r.value, true))}</td><td class="num">${esc(money(r.value - r.paidIn, true))}</td><td class="num">${((r.value - r.paidIn) / r.paidIn * 100).toFixed(1)}%</td></tr>`).join('')}
-    </tbody></table></div></section></div>
-    <div class="col"><section class="panel"><div class="panel-h"><h3>Add a valuation</h3><span class="right">From your annual or online statement</span></div>
+    <section class="panel home-sec${collCls('pen-vals')}"><div class="panel-h">${collH('pen-vals', 'Valuations', `${rows.length} valuation${rows.length === 1 ? '' : 's'}`)}</div>
+    <div class="coll-body"><div class="tbl-wrap"><table><thead><tr><th>Date</th><th class="num">Monthly</th><th class="num">Paid in</th><th class="num">Value</th><th class="num">Profit</th><th class="num">%</th><th></th></tr></thead><tbody>
+    ${rows.slice().reverse().map(r => { const did = 'pen:' + r._i + ':' + r.date, armed = S.armedDelete === did; return `<tr${S.penEdit === r._i ? ' class="editing"' : ''}><td class="nowrap">${esc(fmtDate(r.date))}</td><td class="num">${esc(money(r.monthly, true))}</td><td class="num">${esc(money(r.paidIn, true))}</td><td class="num">${esc(money(r.value, true))}</td><td class="num">${esc(money(r.value - r.paidIn, true))}</td><td class="num">${r.paidIn ? ((r.value - r.paidIn) / r.paidIn * 100).toFixed(1) + '%' : '—'}</td>
+      <td class="num nowrap"><button class="icon-btn" data-act="pen-edit" data-i="${r._i}" aria-label="Edit the ${esc(fmtDate(r.date))} valuation" title="Edit">${PENCIL}</button><button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-pen" data-i="${r._i}" data-did="${esc(did)}" aria-label="Delete the ${esc(fmtDate(r.date))} valuation" title="Delete">${armed ? 'Delete?' : TRASH}</button></td></tr>`; }).join('')}
+    </tbody></table></div></div></section></div>
+    <div class="col"><section class="panel"><div class="panel-h"><h3>${ed ? 'Edit valuation' : 'Add a valuation'}</h3><span class="right">${ed ? 'Change the figures, then save' : 'From your annual or online statement'}</span></div>
     <form id="pen-form" class="col" style="gap:10px" autocomplete="off">
-      <div class="row2"><div class="field"><label for="pen-date">Date</label><input id="pen-date" type="date" required></div>
-      <div class="field"><label for="pen-monthly">Monthly payment (£)</label><input id="pen-monthly" type="number" step="0.01" value="${esc(last ? last.monthly : '')}"></div></div>
-      <div class="row2"><div class="field"><label for="pen-paid">Total paid in (£)</label><input id="pen-paid" type="number" step="0.01" required></div>
-      <div class="field"><label for="pen-value">Total value (£)</label><input id="pen-value" type="number" step="0.01" required></div></div>
-      <div class="sheet-actions"><button class="btn primary" type="submit">Add valuation</button></div>
+      <div class="row2"><div class="field"><label for="pen-date">Date</label><input id="pen-date" type="date" required value="${esc(ed ? ed.date : '')}"></div>
+      <div class="field"><label for="pen-monthly">Monthly payment (£)</label><input id="pen-monthly" type="number" step="0.01" value="${esc(ed ? ed.monthly : last ? last.monthly : '')}"></div></div>
+      <div class="row2"><div class="field"><label for="pen-paid">Total paid in (£)</label><input id="pen-paid" type="number" step="0.01" required value="${esc(ed ? ed.paidIn : '')}"></div>
+      <div class="field"><label for="pen-value">Total value (£)</label><input id="pen-value" type="number" step="0.01" required value="${esc(ed ? ed.value : '')}"></div></div>
+      <div class="sheet-actions">${ed ? '<button class="btn" type="button" data-act="pen-cancel">Cancel</button>' : ''}<button class="btn primary" type="submit">${ed ? 'Save changes' : 'Add valuation'}</button></div>
     </form></section></div></div>`;
   return h;
 }
@@ -1242,13 +1227,13 @@ function warrantyChip(iso) {
   if (d <= 90) return [`Ends in ${d} days`, 'warn'];
   return ['Active', 'good'];
 }
-/* ---------- show / hide sections (remembered on each device) ---------- */
+/* ---------- show / hide sections (remembered on each device; folded until opened) ---------- */
 const COLL_KEY = 'household-finances-collapsed';
 const CHEV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
 function collapsedSet() { try { return JSON.parse(localStorage.getItem(COLL_KEY) || '{}') || {}; } catch { return {}; } }
-const isColl = k => !!collapsedSet()[k];
+const isColl = k => collapsedSet()[k] !== 0; // sections start folded until you open them
 const collCls = k => isColl(k) ? ' collapsed' : '';
-function setColl(k, on) { const c = collapsedSet(); if (on) c[k] = 1; else delete c[k]; try { localStorage.setItem(COLL_KEY, JSON.stringify(c)); } catch {} }
+function setColl(k, on) { const c = collapsedSet(); c[k] = on ? 1 : 0; try { localStorage.setItem(COLL_KEY, JSON.stringify(c)); } catch {} }
 // title is already HTML; meta is plain text shown beside it
 function collH(k, title, meta) {
   const c = isColl(k);
@@ -1336,12 +1321,34 @@ function viewHome() {
         <td class="num nowrap">${clipBtn('svc|' + s.id, 'the ' + fmtDate(s.date) + ' service')}<button class="icon-btn" data-act="svc-edit" data-id="${esc(s.id)}" aria-label="Edit service on ${esc(fmtDate(s.date))}" title="Edit or delete">${PENCIL}</button></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty">No services logged yet. Press <b>Log a service</b> after the next one, and the next due date is worked out for you.</div>'}
   </div></section>`;
+  out += triHtml();
   const notes = h.notes || [];
   out += `<section class="panel home-sec${collCls('home-other')}"><div class="panel-h">${collH('home-other', 'Other', notes.length ? `${notes.length} section${notes.length === 1 ? '' : 's'}` : '')}<button class="btn small right" data-act="note-add">Add section</button></div>
     <div class="coll-body">${notes.length ? `<div class="notes">${notes.map(noteCard).join('')}</div>`
       : '<div class="empty">Keep general information here, such as utility accounts, the alarm company, or where the stopcock is. Press <b>Add section</b>, give it a name, type your notes and attach any documents.</div>'}</div>
   </section>`;
   return out;
+}
+// Trinity service charge (shown on the Home tab; the figures are kept with insurance)
+function triHtml() {
+  const ins = S.insurance || {};
+  const tri = (ins.trinity || []).slice().sort((a, b) => b.year - a.year || String(a.id).localeCompare(String(b.id)));
+  const triYears = [...new Set(tri.map(c => c.year))].sort();
+  const triBars = triYears.map(y => ({ label: String(y), short: "'" + String(y).slice(2), v: sum(tri.filter(c => c.year === y), c => c.amount) }));
+  const triLast = triBars[triBars.length - 1], triPrev = triBars[triBars.length - 2];
+  return `<section class="panel home-sec${collCls('home-tri')}"><div class="panel-h">${collH('home-tri', 'Trinity service charge', '')}<span class="right">${triLast ? `${esc(triLast.label)}: <b>${esc(money(triLast.v))}</b>${triPrev && triPrev.v ? ` · ${((triLast.v - triPrev.v) / triPrev.v * 100).toFixed(1)}% on ${esc(triPrev.label)}` : ''}` : ''}</span></div>
+      <div class="coll-body">${triBars.length >= 2 ? `<div class="fp-chart">${barChart(triBars, { label: 'Trinity service charge per year' })}</div>` : ''}
+      ${tri.length ? `<div class="tbl-wrap"><table class="hist"><thead><tr><th>Year</th><th>Type</th><th class="num">Amount</th><th>Note</th><th></th></tr></thead><tbody>
+        ${tri.map(c => { const did = 'tri:' + c.id, armed = S.armedDelete === did; return `<tr><td>${esc(c.year)}</td><td>${esc(c.kind || 'Charge')}</td><td class="num nowrap">${esc(money(c.amount))}</td><td>${esc(c.note || '')}</td>
+          <td class="num"><button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-tri" data-id="${esc(c.id)}" data-did="${esc(did)}" aria-label="Delete ${esc(c.year)} charge" title="Delete">${armed ? 'Delete?' : TRASH}</button></td></tr>`; }).join('')}
+      </tbody></table></div>` : '<div class="empty">No charges yet. Add the first one below.</div>'}
+      <form id="tri-form" class="tri-form" autocomplete="off">
+        <label class="date-f"><span>Year</span><input id="tri-year" type="number" min="2000" max="2100" value="${new Date().getFullYear()}" required></label>
+        <label class="date-f"><span>Amount (£)</span><input id="tri-amount" type="number" step="0.01" inputmode="decimal" required placeholder="0.00"></label>
+        <label class="date-f"><span>Type</span><select id="tri-kind"><option>Annual charge</option><option>Ad hoc</option><option>Credit / refund</option></select></label>
+        <label class="date-f tri-note"><span>Note</span><input id="tri-note" maxlength="80" placeholder="Optional"></label>
+        <button class="btn primary" type="submit">Add charge</button>
+      </form></div></section>`;
 }
 let itemCtx = null, svcCtx = null;
 function openItem(id) {
@@ -1396,7 +1403,7 @@ function timeAgo(iso) {
   const h = Math.round(mins / 60); if (h < 24) return h + ' h ago';
   return 'on ' + new Date(iso).toLocaleDateString('en-GB', {day:'numeric', month:'short'});
 }
-function screen(html) { const m = $('#main'); m.dataset.view = ''; m.innerHTML = `<section class="panel gate">${html}</section>`; $('.fab').hidden = true; }
+function screen(html) { const m = $('#main'); m.dataset.view = ''; m.innerHTML = `<section class="panel gate">${html}</section>`; }
 function setupMsg(t, bad) { const el = $('#setup-msg'); if (el) { el.textContent = t; el.className = 'gate-msg' + (bad ? ' bad' : ''); } }
 function showSetup() {
   S.mode = 'setup';
@@ -1419,7 +1426,6 @@ function render() {
   if (S.mode === 'signin' || S.mode === 'setup' || S.mode === 'error' || S.mode === 'config') { renderDue && $('#hdr-due') && ($('#hdr-due').hidden = true); return; } // never redraw under a drag in progress
   const r = route();
   document.querySelectorAll('#tabs a, #bottomnav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + r ? 'page' : 'false'));
-  $('.fab').hidden = r !== 'overview';
   renderDue();
   const main = $('#main');
   // Keep half-edited budget inputs and focused fields intact when data arrives
@@ -1730,7 +1736,7 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
-  const DELS = ['del-pol', 'del-tri', 'del-note', 'del-mort', 'del-over', 'del-deal', 'del-prop'];
+  const DELS = ['del-pol', 'del-tri', 'del-pen', 'del-note', 'del-mort', 'del-over', 'del-deal', 'del-prop'];
   if (S.armedDelete && !(DELS.includes(act) && [el.dataset.id, el.dataset.did].includes(S.armedDelete))) {
     const was = S.armedDelete; S.armedDelete = null;
     if (!DELS.includes(act) && was) render();
@@ -1826,7 +1832,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'note-add') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; h.notes = h.notes || [];
     const n = { id: uid(), name: '', text: '' }; h.notes.push(n);
-    setColl('home-other', false); S.home = h; render();
+    setColl('home-other', false); setColl('note:' + n.id, false); S.home = h; render();
     const nm = document.querySelector(`.note-name[data-id="${n.id}"]`); if (nm) nm.focus();
     try { await saveHome(); toast('Section added. Give it a name.'); } catch {}
   } else if (act === 'del-note') {
@@ -1890,6 +1896,18 @@ document.addEventListener('click', async e => {
     try { await saveFin('insurance'); toast('Reminder removed.'); } catch {}
   } else if (act === 'pol-tab') {
     S.polTab = el.dataset.key; render();
+  } else if (act === 'pen-edit') {
+    S.penEdit = Number(el.dataset.i); render();
+    const f = $('#pen-form'); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#pen-value').focus({ preventScroll: true }); }
+  } else if (act === 'pen-cancel') {
+    S.penEdit = null; render();
+  } else if (act === 'del-pen') {
+    const did = el.dataset.did;
+    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
+    S.armedDelete = null;
+    const pz = clone(S.pensions); pz.rows.splice(Number(el.dataset.i), 1);
+    S.penEdit = null; S.pensions = pz; render();
+    try { await saveFin('pensions'); toast('Valuation deleted.'); } catch {}
   } else if (act === 'del-tri') {
     const did = el.dataset.did;
     if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
@@ -2070,9 +2088,11 @@ document.addEventListener('submit', async e => {
   } else if (f.id === 'pen-form') {
     e.preventDefault();
     const pz = clone(S.pensions) || { provider: 'Pension', rows: [] };
-    pz.rows.push({ date: $('#pen-date').value, monthly: Number($('#pen-monthly').value) || 0, paidIn: Number($('#pen-paid').value), value: Number($('#pen-value').value) });
-    S.pensions = pz; render();
-    try { await saveFin('pensions'); toast('Valuation added.'); } catch {}
+    const row = { date: $('#pen-date').value, monthly: Number($('#pen-monthly').value) || 0, paidIn: Number($('#pen-paid').value), value: Number($('#pen-value').value) };
+    const editing = S.penEdit != null && pz.rows[S.penEdit];
+    if (editing) pz.rows[S.penEdit] = { ...pz.rows[S.penEdit], ...row }; else pz.rows.push(row);
+    S.penEdit = null; S.pensions = pz; if (document.activeElement) document.activeElement.blur(); render();
+    try { await saveFin('pensions'); toast(editing ? 'Valuation updated.' : 'Valuation added.'); } catch {}
   }
 });
 // catch up on any redraw skipped while a box had focus
