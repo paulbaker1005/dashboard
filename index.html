@@ -269,6 +269,15 @@ td input.n{text-align:right;width:90px}
 .loan-sum{min-width:0}
 .loan-sum .muted,.ms-row .muted{color:var(--muted);font-weight:400}
 .loan-body{padding:4px 0 14px}
+.bill .name small.bank{display:flex;align-items:center;gap:4px;color:var(--good)}
+.bill .name small.bank.late{color:var(--warn)}
+.tx-sub{margin-top:14px}
+.tx-tbl td{padding:6px 8px;font-size:13px;vertical-align:top}
+.tx-tbl .tx-d{min-width:0;overflow-wrap:anywhere}
+.tx-tbl .tx-d small{display:block;color:var(--muted);font-size:11px}
+.tx-tbl .tx-m{text-align:right;white-space:nowrap}
+.tx-tbl .pos{color:var(--good)}
+.match-note{margin-top:-4px}
 .cyc-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 8px}
 .cyc-btn{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--accent-soft);color:var(--fg);font:inherit;font-size:13px;font-weight:600;border-radius:999px;padding:4px 12px;cursor:pointer}
 .cyc-btn svg{width:13px;height:13px;color:var(--muted)}
@@ -654,7 +663,10 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
       <div class="field"><label for="inc-monthly">Take-home per month (£)</label><input id="inc-monthly" type="number" step="0.01" inputmode="decimal" required></div>
       <div class="field"><label for="inc-annual">Annual salary (£, optional)</label><input id="inc-annual" type="number" step="1" inputmode="decimal"></div>
     </div>
-    <div class="field"><label for="inc-day">Usually in by day (1–31)</label><input id="inc-day" type="number" min="1" max="31" inputmode="numeric" placeholder="e.g. 30"></div>
+    <div class="row2">
+      <div class="field"><label for="inc-day">Usually in by day (1–31)</label><input id="inc-day" type="number" min="1" max="31" inputmode="numeric" placeholder="e.g. 30"></div>
+      <div class="field"><label for="inc-match">Matches (bank description)</label><input id="inc-match" maxlength="80" list="tx-payees" placeholder="e.g. employer name" autocomplete="off"></div>
+    </div>
     <div class="sheet-actions">
       <button type="button" class="btn ghost danger" id="inc-del" data-act="inc-del" style="margin-right:auto">Delete income</button>
       <button type="button" class="btn" data-act="close-sheet">Cancel</button>
@@ -688,7 +700,10 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
     </div>
     <div class="row2">
       <div class="field"><label for="line-day">Day it goes out (1–31)</label><input id="line-day" type="number" min="1" max="31" placeholder="No set day"></div>
+      <div class="field"><label for="line-match">Matches (bank description)</label><input id="line-match" maxlength="80" list="tx-payees" placeholder="e.g. EDF ENERGY" autocomplete="off"></div>
     </div>
+    <p class="note match-note">Ticked automatically when a payment with this word appears in the bank around its day. Separate alternatives with | . Leave it empty to match the exact amount instead.</p>
+    <datalist id="tx-payees"></datalist>
     <div class="field"><span class="flab">Files</span><div id="line-files"></div></div>
     <div class="sheet-actions">
       <button type="button" class="btn ghost danger" id="line-del" data-act="line-del" style="margin-right:auto">Delete line</button>
@@ -908,11 +923,35 @@ const FEED_FILE = 'balances.csv', FEED_SYSTEM = ['petty cash', 'undeposited fund
 async function loadFeed(parent) {
   try {
     const p = parent || {}; if (!p.driveId || !p.id) return;
-    const r = await gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${FEED_FILE}:/content`, { cache: 'no-store' });
-    if (!r.ok) return; // no feed file yet: the balance stays as set by hand
-    S.feed = parseFeed(await r.text());
-    if (S.feed) render();
+    const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`, { cache: 'no-store' }).then(r => r.ok ? r.text() : null, () => null);
+    const [bal, tx] = await Promise.all([get(FEED_FILE), get(TX_FILE)]);
+    if (bal) S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
+    if (tx) S.txns = parseTxns(tx);
+    if (S.feed || S.txns) render();
   } catch {}
+}
+// transactions.csv from the cloud job: id,date,amount,payee,description,reference,account (amount: + in, − out)
+const TX_FILE = 'transactions.csv';
+function csvRows(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  const t = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(cur); if (row.some(x => x !== '')) rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  row.push(cur); if (row.some(x => x !== '')) rows.push(row);
+  return rows;
+}
+function parseTxns(text) {
+  const rows = csvRows(text); if (rows.length < 2) return [];
+  const hd = rows[0].map(x => x.trim().toLowerCase()), c = n => hd.indexOf(n);
+  return rows.slice(1).map(r => ({ id: r[c('id')], date: (r[c('date')] || '').slice(0, 10), amt: Number(r[c('amount')]), payee: (r[c('payee')] || '').trim(), desc: (r[c('description')] || '').trim() }))
+    .filter(t => t.id && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && isFinite(t.amt))
+    .map(t => Object.assign(t, { text: (t.payee + ' ' + t.desc).toLowerCase().replace(/\s+/g, ' ') }));
 }
 function feedTime(t) {
   let m = String(t).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})/);
@@ -1009,11 +1048,13 @@ function baseCycle(iso) {
 const dayBefore = iso => { const d = parseISO(iso); d.setDate(d.getDate() - 1); return isoOf(d); };
 function payCycle(iso = todayISO()) {
   const ov = (S.budget && S.budget.cycleStarts) || {};
+  const startOf = b => { const v = ov[b.key] || (cycleDay() > 1 ? autoEarly(b.base) : null); return v && v < b.base ? v : b.base; };
   let c = baseCycle(iso);
   const n = baseCycle(c.next);
-  if (ov[n.key] && ov[n.key] <= iso) c = n; // pay came early: the next pay month has already started
-  c = Object.assign({}, c, { start: ov[c.key] && ov[c.key] < c.base ? ov[c.key] : c.base, early: !!(ov[c.key] && ov[c.key] < c.base) });
-  const nn = baseCycle(c.next), nextStart = ov[nn.key] && ov[nn.key] < nn.base ? ov[nn.key] : nn.base;
+  if (startOf(n) <= iso) c = n; // pay came early: the next pay month has already started
+  const st = startOf(c);
+  c = Object.assign({}, c, { start: st, early: st < c.base, auto: st < c.base && !ov[c.key] });
+  const nn = baseCycle(c.next), nextStart = startOf(nn);
   c.end = dayBefore(nextStart); c.nextKey = nn.key; c.on = cycleDay() > 1;
   c.label = `${parseISO(c.key + '-01').toLocaleDateString('en-GB', { month: 'long' })}${c.on ? ' pay month' : ''} · ${fmtDate(c.start, { day: 'numeric', month: 'short' })} – ${fmtDate(c.end, { day: 'numeric', month: 'short' })}`;
   return c;
@@ -1021,6 +1062,56 @@ function payCycle(iso = todayISO()) {
 // when a payment or pay is expected in a pay month: days on or after the start day fall in its first month
 const expDate = (c, d) => !d ? null : (d >= cycleDay() && cycleDay() > 1) ? onDay(c.y, c.m, d) : cycleDay() > 1 ? onDay(c.ny, c.nm, d) : onDay(c.y, c.m, d);
 const lateDays = iso => iso ? Math.round((parseISO(todayISO()) - parseISO(iso)) / 864e5) : 0;
+/* ---------- matching bank transactions to regular payments and pay ---------- */
+// A line with a "Matches" word: the word is in the bank description, within 6 days of the date it's due
+// (or anywhere in the pay month if it has no set day), and the amount is up to double (a split payment adds its parts).
+// A line without a word: the exact amount, within 4 days of its date. Pay without a word: within 10%.
+// Each transaction ticks at most one line. Your own ticks and unticks always win.
+const words = m => String(m || '').toLowerCase().split(/[|,]/).map(x => x.trim().replace(/\s+/g, ' ')).filter(Boolean);
+const dayDiff = (a, b) => Math.round((parseISO(a) - parseISO(b)) / 864e5);
+const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return isoOf(d); };
+function matchCycle(c) {
+  const tx = S.txns || []; if (!tx.length) return { byLine: {}, byTx: {} };
+  const lines = [...items().map(i => ({ key: i.id, name: i.name, amount: Number(i.amount) || 0, day: i.day, match: i.match, inc: false })),
+    ...((S.budget && S.budget.incomes) || []).map(i => ({ key: 'inc:' + i.id, name: i.name, amount: Number(i.monthly) || 0, day: i.day, match: i.match, inc: true }))];
+  const pairs = [];
+  for (const l of lines) {
+    const exp = expDate(c, l.day), ws = words(l.match);
+    if (!ws.length && !exp) continue; // nothing to go on
+    for (const t of tx) {
+      if (l.inc ? t.amt <= 0 : t.amt >= 0) continue;
+      const a = Math.abs(t.amt), dd = exp ? Math.abs(dayDiff(t.date, exp)) : 0;
+      if (exp ? dd > (ws.length ? 6 : 4) : (t.date < c.start || t.date > c.end)) continue;
+      let by = null;
+      if (ws.length && ws.some(w => t.text.includes(w))) { if (l.inc ? a >= l.amount * 0.5 : (a >= l.amount * 0.2 && a <= l.amount * 2)) by = 'word'; } // parts of a split payment can be small
+      else if (!ws.length) { if (l.inc ? Math.abs(a - l.amount) <= l.amount * 0.1 : Math.abs(a - l.amount) < 0.015) by = 'amount'; }
+      if (by) pairs.push({ l, t, by, score: (by === 'word' ? 0 : 1000) + dd * 10 + (l.amount ? Math.abs(a - l.amount) / l.amount * 100 : 0) });
+    }
+  }
+  pairs.sort((a, b) => a.score - b.score);
+  const byLine = {}, byTx = {};
+  for (const p of pairs) if (!byLine[p.l.key] && !byTx[p.t.id]) { byLine[p.l.key] = { tx: p.t, txs: [p.t], by: p.by }; byTx[p.t.id] = p.l; }
+  // one line can be paid in parts (two loans to the same lender): other payments with its word around the same date join it
+  for (const p of pairs) if (p.by === 'word' && !byTx[p.t.id] && byLine[p.l.key] && byLine[p.l.key].by === 'word') {
+    const m = byLine[p.l.key], tot = Math.abs(sum(m.txs, t => t.amt));
+    if (tot < p.l.amount * 0.95) { m.txs.push(p.t); byTx[p.t.id] = p.l; }
+  }
+  for (const m of Object.values(byLine)) if (m.txs.length > 1) m.tx = { ...m.tx, amt: sum(m.txs, t => t.amt), date: m.txs.map(t => t.date).sort().pop(), payee: m.txs.map(t => t.payee || t.desc).join(' + ') };
+  return { byLine, byTx };
+}
+// pay that lands up to 10 days before a pay month is due to start starts it early (only pay with a Matches word)
+function autoEarly(base) {
+  const incs = ((S.budget && S.budget.incomes) || []).filter(i => words(i.match).length);
+  if (!incs.length || !(S.txns || []).length) return null;
+  const from = addDays(base, -10), hits = (S.txns || []).filter(t => t.amt > 0 && t.date >= from && t.date < base && t.date <= todayISO()
+    && incs.some(i => words(i.match).some(w => t.text.includes(w)) && t.amt >= (Number(i.monthly) || 0) * 0.5)).map(t => t.date).sort();
+  return hits[0] || null;
+}
+// ticks: true = you ticked it, 'no' = you unticked it, anything else = ticked if it's been seen in the bank
+function tickState(store, key, mt) {
+  const v = store[key], m = mt.byLine[key];
+  return { paid: v === true || (v !== 'no' && !!m), auto: v !== true && v !== 'no' && !!m, m, manual: v === true || v === 'no' };
+}
 // a payment counts as paid only when you tick it
 function paidState(item, k) { const m = S.paid && S.paid.months && S.paid.months[k]; return { paid: !!(m && m[item.id] === true) }; }
 function categories() { return [...items().map(i => i.name), ...GENERIC]; }
@@ -1083,19 +1174,36 @@ function balHistHtml() {
       ${rows.length ? `<div class="feed-stats"><span>Low <b>${esc(money(Math.min(...vals)))}</b></span><span>High <b>${esc(money(Math.max(...vals)))}</b></span><span>Readings <b>${rows.length}</b></span><span class="muted">From the ${esc(f.name)} account in Zoho Books</span></div>` : ''}
     </div></section>`;
 }
+const shortD = iso => fmtDate(iso, { day: 'numeric', month: 'short' });
+function bankNote(t, budget, inc) {
+  const a = Math.abs(t.amt), off = Math.abs(a - budget) > Math.max(1, budget * 0.1);
+  const tip = `${t.payee || t.desc} · ${shortD(t.date)} · ${money(a)}${Math.abs(a - budget) > 0.005 ? ` (budget ${money(budget)})` : ''}`;
+  return `<small class="bank${off && !inc ? ' late' : ''}" title="${esc(tip)}">${BANK_IC}${inc ? 'In' : 'Paid'} ${esc(shortD(t.date))}${off ? ` · ${esc(money(a))}` : ''}</small>`;
+}
+const BANK_IC = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 10l9-6 9 6M5 10v8M19 10v8M9 10v8M15 10v8M3 20h18"/></svg>';
+function txListHtml(cyc, mt) {
+  const list = (S.txns || []).filter(t => t.date >= cyc.start && t.date <= cyc.end).sort((a, b) => b.date.localeCompare(a.date) || a.amt - b.amt);
+  if (!S.txns) return '';
+  const k = 'tx-list', open = isOpen(k), nm = list.filter(t => mt.byTx[t.id]).length;
+  return `<div class="msub tx-sub${open ? '' : ' collapsed'}"><h3 class="coll-h"><button type="button" data-act="open-t" data-k="${k}" aria-expanded="${open}">${CHEV}<span>In the bank this pay month</span><small>${list.length} transactions · ${nm} matched</small></button></h3>
+    ${open ? `<div class="coll-body">${list.length ? `<div class="tbl-wrap"><table class="hist tx-tbl"><tbody>${list.map(t => { const l = mt.byTx[t.id];
+      return `<tr><td class="nowrap">${esc(shortD(t.date))}</td><td class="tx-d" title="${esc(t.desc)}">${esc(t.payee || t.desc)}${t.payee && t.desc ? `<small>${esc(t.desc)}</small>` : ''}</td><td class="num nowrap ${t.amt > 0 ? 'pos' : ''}">${esc(signed(t.amt))}</td><td class="tx-m">${l ? `<span class="chip good">${esc(l.name)}</span>` : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>
+      <p class="hint" style="margin:8px 0 0">To match one that shows "—", open the payment's pencil and add a word from its description under <b>Matches</b>.</p>` : '<div class="empty">No transactions in this pay month yet.</div>'}</div>` : ''}</div>`;
+}
 function viewOverview() {
   const cyc = payCycle(), k = cyc.key;
   const its = items();
   const incomes = (S.budget && S.budget.incomes) || [];
   const incomeTotal = sum(incomes, i => i.monthly);
   const planned = sum(its, i => i.amount);
-  const states = its.map(i => ({ i, st: paidState(i, k), exp: expDate(cyc, i.day) }));
+  const mt = matchCycle(cyc), store = (S.paid && S.paid.months && S.paid.months[k]) || {};
+  const states = its.map(i => ({ i, st: tickState(store, i.id, mt), exp: expDate(cyc, i.day) }));
   const paidAmt = sum(states.filter(x => x.st.paid), x => x.i.amount);
   const toPay = planned - paidAmt;
   const bal = currentBalance();
   // pay counts as still to come until you tick it as in
   const pm = (S.paid && S.paid.months && S.paid.months[k]) || {};
-  const incs = incomes.map(inc => ({ inc, got: pm['inc:' + inc.id] === true, exp: expDate(cyc, inc.day) }));
+  const incs = incomes.map(inc => { const t = tickState(pm, 'inc:' + inc.id, mt); return { inc, got: t.paid, t, exp: expDate(cyc, inc.day) }; });
   const toCome = sum(incs.filter(x => !x.got && x.exp), x => x.inc.monthly); // only pay with a usual day set counts as still to come
 
   // the Overview always shows the current pay month
@@ -1116,12 +1224,12 @@ function viewOverview() {
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${paidAmt}"><span style="width:${planned ? (paidAmt / planned * 100).toFixed(1) : 0}%"></span></div>`;
   if (incs.length) {
     const nIn = incs.length;
-    led += `<div class="group group-in"><div class="group-h"><span>Coming in</span><span>${esc(money(sum(incs.filter(x => x.got), x => x.inc.monthly), true))} of ${esc(money(incomeTotal, true))} in</span></div>
-      <div class="group-items" style="--r3:${Math.max(1, Math.ceil(nIn / 3))};--r2:${Math.max(1, Math.ceil(nIn / 2))};--r1:${nIn}">${incs.map(({ inc, got, exp }, n) => {
+    led += `<div class="group group-in"><div class="group-h"><span>Coming in</span><span>${esc(money(sum(incs.filter(x => x.got), x => x.t.m && x.t.paid ? x.t.m.tx.amt : x.inc.monthly), true))} of ${esc(money(incomeTotal, true))} in</span></div>
+      <div class="group-items" style="--r3:${Math.max(1, Math.ceil(nIn / 3))};--r2:${Math.max(1, Math.ceil(nIn / 2))};--r1:${nIn}">${incs.map(({ inc, got, exp, t }, n) => {
         const late = !got && exp && lateDays(exp) > 0;
         return `<div class="bill ${got ? 'done' : ''}"><span></span>
         <button class="tick ${got ? 'on' : ''}" data-act="toggle-inc" data-id="${esc(inc.id)}" aria-pressed="${got}" aria-label="${got ? 'Mark not in yet' : 'Mark as in'}: ${esc(inc.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-        <div class="name"><span>${esc(inc.name)}</span>${late ? `<small class="late">Not in yet · expected by ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : exp ? `<small>${got ? 'In' : 'By'} ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : got ? '' : '<small>Set the day it usually arrives to count it</small>'}</div>
+        <div class="name"><span>${esc(inc.name)}</span>${t.paid && t.m ? bankNote(t.m.tx, inc.monthly, true) : late ? `<small class="late">Not in yet · expected by ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : exp ? `<small>${got ? 'In' : 'By'} ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : got ? '' : '<small>Set the day it usually arrives to count it</small>'}</div>
         <span class="amt pos">${esc(money(inc.monthly, true))}</span>
         <button class="icon-btn" data-act="inc-edit" data-n="${n}" aria-label="Edit ${esc(inc.name)}" title="Edit">${PENCIL}</button></div>`; }).join('')}</div></div>`;
   }
@@ -1135,10 +1243,11 @@ function viewOverview() {
     if (!gs.length) led += '<div class="group-empty">No lines yet. Drag one here, or use Add line.</div>';
     for (const { i, st, exp } of gs) {
       const late = !st.paid && exp && lateDays(exp) > 3;
+      const bn = st.paid && st.m ? bankNote(st.m.tx, i.amount) : '';
       led += `<div class="bill ${st.paid ? 'done' : ''}" data-sort-item="${esc(i.id)}">
         <button class="dh" data-drag="budget" aria-label="Move ${esc(i.name)}: drag, or use the up and down arrow keys" title="Drag to reorder">${GRIP}</button>
         <button class="tick ${st.paid ? 'on' : ''}" data-act="toggle-paid" data-id="${esc(i.id)}" aria-pressed="${st.paid}" aria-label="${st.paid ? 'Mark not paid' : 'Mark paid'}: ${esc(i.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${late ? `<small class="late">Not ticked · due ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : exp ? `<small>${esc(cyc.on ? fmtDate(exp, { day: 'numeric', month: 'short' }) : ord(i.day))}</small>` : ''}${i.files && i.files.length ? (i.files.length === 1
+        <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${bn ? bn : !st.paid && st.m ? `<small title="${esc(st.m.tx.payee || st.m.tx.desc)}">Unticked by you · seen ${esc(shortD(st.m.tx.date))}</small>` : late ? `<small class="late">${S.txns ? 'Not seen in the bank' : 'Not ticked'} · due ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : exp ? `<small>${esc(cyc.on ? fmtDate(exp, { day: 'numeric', month: 'short' }) : ord(i.day))}</small>` : ''}${i.files && i.files.length ? (i.files.length === 1
           ? `<a class="clip-n" href="${esc(fileHref(i.files[0]))}" target="_blank" rel="noopener" title="Open ${esc(i.files[0].name)}" aria-label="Open ${esc(i.files[0].name)}">${CLIP}</a>`
           : `<button class="clip-n" data-act="edit-line" data-id="${esc(i.id)}" title="${i.files.length} files attached" aria-label="${i.files.length} files attached to ${esc(i.name)}">${CLIP}<b>${i.files.length}</b></button>`) : ''}</div>
         <span class="amt">${esc(money(i.amount, Number.isInteger(i.amount)))}</span>
@@ -1146,7 +1255,7 @@ function viewOverview() {
     }
     led += '</div></div>';
   }
-  led += '</section>';
+  led += txListHtml(cyc, mt) + '</section>';
 
   // right column
   const split = ['Bills', 'Savings', 'Spending'].map(g => ({ g, v: sum(its.filter(i => i.group === g), i => i.amount) }));
@@ -2189,16 +2298,22 @@ function openLine(id) {
   g.value = grp;
   $('#line-amount').value = it ? it.amount : '';
   $('#line-day').value = it && it.day ? it.day : '';
+  $('#line-match').value = it && it.match ? it.match : ''; fillPayees(false);
   const del = $('#line-del'); del.hidden = !it; del.textContent = 'Delete line';
   lineFiles();
   openSheet('line-sheet');
+}
+// suggestions for the Matches box: payees seen in the bank (money in for pay, money out for payments)
+function fillPayees(inc) {
+  const seen = new Map(); for (const t of S.txns || []) if (inc ? t.amt > 0 : t.amt < 0) { const n = t.payee || t.desc; if (n) seen.set(n, (seen.get(n) || 0) + 1); }
+  $('#tx-payees').innerHTML = [...seen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 80).map(([n]) => `<option value="${esc(n)}">`).join('');
 }
 let incCtx = null;
 function openInc(n) {
   const list = (S.budget && S.budget.incomes) || []; const inc = n === '' ? null : list[Number(n)];
   incCtx = { n: inc ? Number(n) : null, armed: false };
   $('#inc-title').textContent = inc ? 'Edit income' : 'Add income';
-  $('#inc-name').value = inc ? inc.name : ''; $('#inc-monthly').value = inc ? inc.monthly : ''; $('#inc-annual').value = inc && inc.annual != null ? inc.annual : ''; $('#inc-day').value = inc && inc.day ? inc.day : '';
+  $('#inc-name').value = inc ? inc.name : ''; $('#inc-monthly').value = inc ? inc.monthly : ''; $('#inc-annual').value = inc && inc.annual != null ? inc.annual : ''; $('#inc-day').value = inc && inc.day ? inc.day : ''; $('#inc-match').value = inc && inc.match ? inc.match : ''; fillPayees(true);
   const del = $('#inc-del'); del.hidden = !inc; del.textContent = 'Delete income';
   openSheet('inc-sheet');
 }
@@ -2214,7 +2329,7 @@ $('#inc-form').addEventListener('submit', async e => {
   const b = clone(S.budget) || { incomes: [], items: [] }; b.incomes = b.incomes || [];
   const vals = { name: $('#inc-name').value.trim() || 'Income', monthly: Math.round((parseFloat($('#inc-monthly').value) || 0) * 100) / 100,
     annual: $('#inc-annual').value === '' ? null : Number($('#inc-annual').value),
-    day: $('#inc-day').value ? Math.min(31, Math.max(1, parseInt($('#inc-day').value, 10))) : null };
+    day: $('#inc-day').value ? Math.min(31, Math.max(1, parseInt($('#inc-day').value, 10))) : null, match: $('#inc-match').value.trim() || null };
   if (incCtx.n != null) Object.assign(b.incomes[incCtx.n], vals); else b.incomes.push(Object.assign({ id: uid() }, vals));
   const isNew = incCtx.n == null; S.budget = b; incCtx = null; closeSheets(); render();
   try { await saveFin('budget'); toast(isNew ? 'Income added.' : 'Income saved.'); } catch {}
@@ -2223,7 +2338,7 @@ $('#line-form').addEventListener('submit', async e => {
   e.preventDefault(); if (!lineCtx) return;
   const b = clone(S.budget) || { incomes: [], items: [] };
   const vals = { name: $('#line-name').value.trim() || 'Untitled', group: $('#line-group').value, amount: Math.round((parseFloat($('#line-amount').value) || 0) * 100) / 100,
-    day: $('#line-day').value ? Math.min(31, Math.max(1, parseInt($('#line-day').value, 10))) : null };
+    day: $('#line-day').value ? Math.min(31, Math.max(1, parseInt($('#line-day').value, 10))) : null, match: $('#line-match').value.trim() || null };
   if (lineCtx.id) Object.assign(b.items.find(i => i.id === lineCtx.id) || {}, vals);
   else b.items.push(Object.assign({ id: uid() }, vals));
   S.budget = b; const isNew = !lineCtx.id; lineCtx = null; closeSheets(); render();
@@ -2623,16 +2738,20 @@ document.addEventListener('click', async e => {
   } else if (act === 'close-sheet') { closeSheets();
   } else if (act === 'toggle-paid') {
     const it = items().find(i => i.id === el.dataset.id); if (!it) return;
-    const k = payCycle().key, st = paidState(it, k);
+    const c = payCycle(), k = c.key;
     const p = clone(S.paid) || { months: {} }; p.months = p.months || {};
     p.months[k] = p.months[k] || {};
-    p.months[k][it.id] = !st.paid;
+    const st = tickState(p.months[k], it.id, matchCycle(c));
+    if (st.paid) { if (st.m) p.months[k][it.id] = 'no'; else delete p.months[k][it.id]; }
+    else { if (st.m) delete p.months[k][it.id]; else p.months[k][it.id] = true; }
     S.paid = p; render();
     try { await saveFin('paid'); } catch {}
   } else if (act === 'toggle-inc') {
-    const k = payCycle().key, id = 'inc:' + el.dataset.id;
+    const c = payCycle(), k = c.key, id = 'inc:' + el.dataset.id;
     const p = clone(S.paid) || { months: {} }; p.months = p.months || {}; p.months[k] = p.months[k] || {};
-    p.months[k][id] = p.months[k][id] !== true;
+    const st = tickState(p.months[k], id, matchCycle(c));
+    if (st.paid) { if (st.m) p.months[k][id] = 'no'; else delete p.months[k][id]; }
+    else { if (st.m) delete p.months[k][id]; else p.months[k][id] = true; }
     S.paid = p; render();
     try { await saveFin('paid'); } catch {}
   } else if (act === 'cycle-open') {
@@ -2643,7 +2762,7 @@ document.addEventListener('click', async e => {
     openSheet('cycle-sheet');
   } else if (act === 'cycle-early') {
     const c = payCycle(), b = clone(S.budget) || { incomes: [], items: [] }; b.cycleStarts = Object.assign({}, b.cycleStarts);
-    if (c.early) delete b.cycleStarts[c.key]; else b.cycleStarts[c.nextKey] = todayISO();
+    if (c.early) b.cycleStarts[c.key] = c.base; else b.cycleStarts[c.nextKey] = todayISO(); // undo pins the usual start, so a bank match can't move it again
     S.budget = b; closeSheets(); render();
     try { await saveFin('budget'); toast(c.early ? 'Early start undone.' : `${payCycle().label.split(' · ')[0]} has started.`); } catch {}
   } else if (act === 'clear-paid') {
@@ -2652,9 +2771,9 @@ document.addEventListener('click', async e => {
     S.armedClear = false;
     const k = payCycle().key, p = clone(S.paid) || { months: {} }; p.months = p.months || {};
     const keepIn = Object.fromEntries(Object.entries(p.months[k] || {}).filter(([id]) => id.startsWith('inc:')));
-    p.months[k] = keepIn; for (const i of items()) p.months[k][i.id] = false;
+    p.months[k] = keepIn; // payments go back to automatic: ticked only if seen in the bank
     S.paid = p; render();
-    try { await saveFin('paid'); toast('All payments unticked for this month.'); } catch {}
+    try { await saveFin('paid'); toast(S.txns ? 'Ticks cleared. Payments seen in the bank stay ticked.' : 'All payments unticked for this month.'); } catch {}
   } else if (act === 'signin') {
     G.msal.loginRedirect({ scopes: CONFIG.scopes, prompt: 'select_account' });
   } else if (act === 'signout') {
