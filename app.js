@@ -183,6 +183,8 @@ function feedWarn() {
   const fix = 'Reconnect it in Zoho Books: Banking → the Nationwide account → Reconnect, then approve in the Nationwide app.';
   if (st && (st.consentExpired === true || st.consentExpired === 'true'))
     return { short: 'Reconnect Nationwide', long: `Zoho says the Nationwide connection has expired. ${fix}` };
+  if (st && st.reauthNeeded === true)
+    return { short: 'Reconnect Nationwide', long: `Zoho says Nationwide needs you to approve the connection again. ${fix}` };
   const ref = st && /^\d{4}-\d{2}-\d{2}/.test(st.feedRefreshed || '') ? st.feedRefreshed.slice(0, 10) : null;
   const stale = ref ? -daysUntil(ref) : null;
   if (stale != null && stale >= 2)
