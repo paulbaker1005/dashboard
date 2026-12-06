@@ -123,10 +123,11 @@ async function loadFeed(parent) {
   try {
     const p = parent || {}; if (!p.driveId || !p.id) return;
     const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`, { cache: 'no-store' }).then(r => r.ok ? r.text() : null, () => null);
-    const [bal, tx] = await Promise.all([get(FEED_FILE), get(TX_FILE)]);
+    const [bal, tx, st] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json')]);
     if (bal) S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
     if (tx) S.txns = parseTxns(tx);
-    if (S.feed || S.txns) render();
+    if (st) { try { S.feedStatus = JSON.parse(st); } catch {} } // what Zoho said about the Nationwide connection on the last run
+    if (S.feed || S.txns || S.feedStatus) render();
   } catch {}
 }
 // transactions.csv from the cloud job: id,date,amount,payee,description,reference,account (amount: + in, − out)
@@ -174,10 +175,24 @@ function parseFeed(text) {
   let k = rows.length - 1; while (k > 0 && Math.abs(rows[k - 1].v - last.v) < 0.005) k--;
   return { rows, last, name: last.name, ageH: (Date.now() - last.t) / 3.6e6, sameDays: Math.floor((last.t - rows[k].t) / 864e5), sameSince: rows[k].t };
 }
-function feedWarn(f) {
-  if (!f) return null;
-  if (f.ageH > 36) return { short: 'Feed not updated', long: `No new reading since ${fmtDate(isoOf(new Date(f.last.t)))}. Check the balance-feed job on GitHub ran (GitHub emails you if it fails) and that Zoho is still connected to Nationwide.` };
-  if (f.sameDays >= 3) return { short: `Same for ${f.sameDays} days`, long: `The balance hasn't changed for ${f.sameDays} days. Nationwide's connection in Zoho Books may need reconnecting (Banking).` };
+// Warnings about the feed. A balance that stays the same is normal, so it isn't checked.
+// What counts is when Zoho last got data from Nationwide (it changes daily while the connection works).
+function feedWarn() {
+  const f = S.feed, st = S.feedStatus;
+  if (!f && !st) return null;
+  const fix = 'Reconnect it in Zoho Books: Banking → the Nationwide account → Reconnect, then approve in the Nationwide app.';
+  if (st && (st.consentExpired === true || st.consentExpired === 'true'))
+    return { short: 'Reconnect Nationwide', long: `Zoho says the Nationwide connection has expired. ${fix}` };
+  const ref = st && /^\d{4}-\d{2}-\d{2}/.test(st.feedRefreshed || '') ? st.feedRefreshed.slice(0, 10) : null;
+  const stale = ref ? -daysUntil(ref) : null;
+  if (stale != null && stale >= 2)
+    return { short: 'Reconnect Nationwide', long: `Zoho hasn't had new data from Nationwide since ${fmtDate(ref)}. The connection has probably expired (about every 90 days). ${fix}` };
+  const ranH = st && st.ranAt ? (Date.now() - Date.parse(st.ranAt)) / 3.6e6 : f ? f.ageH : null;
+  if (ranH != null && ranH > 36)
+    return { short: 'Feed not updated', long: `The daily balance-feed job hasn't run since ${fmtDate(isoOf(new Date(Date.now() - ranH * 3.6e6)))}. Check it on GitHub (balance-feed → Actions); GitHub emails you when it fails.` };
+  const left = st && st.consentDaysLeft !== '' && st.consentDaysLeft != null ? Number(st.consentDaysLeft) : NaN;
+  if (isFinite(left) && left <= 7)
+    return { short: `Renew in ${left} day${left === 1 ? '' : 's'}`, long: `The Nationwide connection in Zoho runs out in ${left} day${left === 1 ? '' : 's'}. ${fix}` };
   return null;
 }
 // your own file lives at the fixed address; a shared file is remembered once you've opened it
@@ -386,7 +401,7 @@ function viewOverview() {
   const net = bal ? bal.value + toCome - toPay : null;
   let h = `<section class="kpis sticky" aria-label="Key figures">
       <div class="kpi hero"><span class="lab">Balance today</span><span class="val">${bal ? esc(money(bal.value)) : '—'}</span>
-        <span class="sub">${bal ? esc((bal.source === 'feed' ? 'Nationwide feed ' : bal.source === 'bank' ? 'Bank sync ' : 'Set by hand ') + timeAgo(bal.asOf)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn(S.feed) ? ` <span class="chip warn" title="${esc(feedWarn(S.feed).long)}">${esc(feedWarn(S.feed).short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
+        <span class="sub">${bal ? esc((bal.source === 'feed' ? 'Nationwide feed ' : bal.source === 'bank' ? 'Bank sync ' : 'Set by hand ') + timeAgo(bal.asOf)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn() ? ` <span class="chip warn" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
       <div class="kpi"><span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span><span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span></div>
       <div class="kpi"><span class="lab">Left after bills</span><span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span><span class="sub">${toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
       <div class="kpi"><span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
@@ -1442,6 +1457,8 @@ function render() {
     main.innerHTML = '<div class="empty" style="padding:60px 0">Loading your budget, balance and transactions…</div>';
     return;
   }
+  const fw = r === 'overview' && S.mode === 'graph' ? feedWarn() : null; // shown on phones too, where the tile has no room
+  if (fw) banner = `<div class="banner feed-banner" role="status"><b>${esc(fw.short)}.</b> ${esc(fw.long)}</div>`;
   if (S.mode === 'local') banner = '<div class="banner">Not connected to OneDrive yet (the page still needs its Microsoft client ID, see SETUP.md). Changes are kept in this browser only.</div>';
   const qid = document.activeElement && SEARCH_IDS.includes(document.activeElement.id) ? document.activeElement.id : null;
   const selStart = qid ? document.activeElement.selectionStart : 0;
