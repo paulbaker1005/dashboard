@@ -522,17 +522,16 @@ function dueAction(r) {
 }
 function renderDue() {
   const el = $('#hdr-due'); if (!el) return;
-  // dismissed items stay hidden until their date changes (renewed or edited), then they come back
+  // a dismissed item stays hidden for good, overdue or not; it only comes back with a new date (renewed or edited)
   const hid = (S.layout && S.layout.dueHide) || {};
-  const all = renewals().filter(r => r.days < 45), due = all.filter(r => hid[r.rid] !== r.date), nHid = all.length - due.length;
-  el.hidden = !all.length;
-  if (!all.length) { el.innerHTML = ''; return; }
+  const due = renewals().filter(r => r.days < 45 && hid[r.rid] !== r.date);
+  el.hidden = !due.length;
+  if (!due.length) { el.innerHTML = ''; return; }
   const when = d => d < 0 ? 'overdue' : d === 0 ? 'today' : d === 1 ? 'tomorrow' : d + 'd';
   const short = l => l.replace('Car insurance', 'Car ins.').replace('Warranty · ', '').replace(' · ', ' ');
   const shown = due.slice(0, 3);
   el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<span class="due-item ${r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : ''}"><button class="due-pill" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(when(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></span>`).join('')
-    + (due.length > shown.length ? `<span class="due-more" title="${esc(due.slice(3).map(r => r.label + ' ' + fmtDate(r.date)).join(', '))}">+${due.length - shown.length}</span>` : '')
-    + (nHid ? `<button class="due-hid" data-act="due-show" title="Bring back dismissed reminders">${nHid} dismissed</button>` : '');
+    + (due.length > shown.length ? `<span class="due-more" title="${esc(due.slice(3).map(r => r.label + ' ' + fmtDate(r.date)).join(', '))}">+${due.length - shown.length}</span>` : '');
 }
 function viewInsurance() {
   const ins = S.insurance;
@@ -1772,10 +1771,7 @@ document.addEventListener('click', async e => {
     for (const k of Object.keys(hid)) if (live.get(k) !== hid[k]) delete hid[k];
     hid[el.dataset.rid] = el.dataset.date;
     S.layout = Object.assign({}, S.layout, { dueHide: hid }); renderDue();
-    saveFin('layout').then(() => toast('Dismissed. It comes back if the date changes.'), () => {});
-  } else if (act === 'due-show') {
-    S.layout = Object.assign({}, S.layout, { dueHide: {} }); renderDue();
-    saveFin('layout').then(() => toast('Dismissed reminders are back.'), () => {});
+    saveFin('layout').then(() => toast("Dismissed. It won't show again unless its date changes."), () => {});
   } else if (act === 'mort-add') {
     const mo = mortDoc();
     if (!mo.properties.length) mo.properties.push({ id: uid(), name: 'Home' });
