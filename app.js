@@ -403,7 +403,7 @@ function viewOverview() {
   const net = bal ? bal.value + toCome - toPay : null;
   let h = `<section class="kpis sticky" aria-label="Key figures">
       <div class="kpi hero"><span class="lab">Balance today</span><span class="val">${bal ? esc(money(bal.value)) : '—'}</span>
-        <span class="sub">${bal ? esc(balSource(bal) + ' ' + stamp(bal.asOf)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn() ? ` <span class="chip warn" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
+        <span class="sub">${bal ? esc(balLine(bal)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn() ? ` <span class="chip warn" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
       <div class="kpi"><span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span><span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span></div>
       <div class="kpi"><span class="lab">Left after bills</span><span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span><span class="sub">${toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
       <div class="kpi"><span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
@@ -1421,6 +1421,14 @@ function stamp(iso) {
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 const balSource = b => b.source === 'feed' ? 'Nationwide feed' : b.source === 'bank' ? 'Bank sync' : 'Manual update';
+// the newest transaction Zoho has received from Nationwide: the feed is only as current as this (pending payments never appear)
+function bankDataTo() {
+  const st = S.feedStatus && S.feedStatus.latestTransaction;
+  const tx = S.txns && S.txns.length ? S.txns.reduce((m, t) => t.date > m ? t.date : m, '') : '';
+  const d = [st, tx].filter(Boolean).sort().pop();
+  return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
+}
+const balLine = b => balSource(b) + ' ' + stamp(b.asOf) + (b.source === 'feed' && bankDataTo() ? ' · bank data to ' + bankDataTo() : '');
 function timeAgo(iso) {
   if (!iso) return '';
   const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
@@ -1906,7 +1914,7 @@ document.addEventListener('click', async e => {
     try { await saveFin('budget'); toast('Budget line deleted.'); } catch {}
   } else if (act === 'open-sync') {
     const a = S.account, bal = currentBalance();
-    $('#sync-status').textContent = bal ? `Balance ${money(bal.value)} · ${balSource(bal)} ${stamp(bal.asOf)}.${S.feed ? ' The feed updates each morning; a balance you enter here is used until the next reading after it.' : ''}` : 'No balance set yet.';
+    $('#sync-status').textContent = bal ? `Balance ${money(bal.value)} · ${balLine(bal)}.${bal.source === 'feed' ? ' Payments still pending at Nationwide only reach the feed once they clear (often 1–3 working days), so the app’s available balance can be lower.' : ''}${S.feed ? ' The feed updates each morning; a balance you enter here is used until the next reading after it.' : ''}` : 'No balance set yet.';
     $('#bal-amount').value = bal ? bal.value.toFixed(2) : '';
     openSheet('sync-sheet');
   } else if (act === 'renew-edit') {
