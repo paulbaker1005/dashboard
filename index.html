@@ -86,6 +86,10 @@ main{padding-block:20px 24px}
 .kpi.hero{position:relative}
 .kpi.hero .tile-btn{position:absolute;top:8px;right:10px;margin:0;padding:2px 10px;font-size:11px}
 .banner{border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:13px;background:var(--warn-soft);color:var(--fg);border:1px solid var(--line)}
+.banner.ro-banner{background:var(--accent-soft)}
+/* Overview is view-only for someone the file was shared with (see ovLocked in app.js) */
+body.ov-ro #main :is([data-act=open-sync],[data-act=clear-paid],[data-act=open-add],[data-act=edit-line],[data-act=cycle-open],[data-act=inc-edit],.dh){display:none}
+body.ov-ro #main .tick{pointer-events:none;cursor:default}
 
 /* month bar */
 .monthbar{display:flex;align-items:center;gap:8px;margin-bottom:16px;flex-wrap:wrap}
@@ -516,7 +520,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 @media (max-width:420px){.row2{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
-<script src="theme.js?v=2026-12-07c"></script>
+<script src="theme.js?v=2026-12-07d"></script>
 
 </head>
 <body>
@@ -785,6 +789,6 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-07c"></script>
+<script src="app.js?v=2026-12-07d"></script>
 </body>
 </html>

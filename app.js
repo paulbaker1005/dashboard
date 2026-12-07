@@ -41,6 +41,22 @@ const HINT_KEY = 'household-finances-signin-hint', AUTO_KEY = 'household-finance
 const signinHint = () => { try { return localStorage.getItem(HINT_KEY) || ''; } catch { return ''; } };
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const G = { msal: null, account: null, driveId: null, itemId: null, etag: null, saving: null, pending: null };
+// Someone the data file was shared with (it sits in another person's OneDrive) sees the Overview as view-only;
+// every other tab stays editable. This only tidies the page: OneDrive itself still allows their edits.
+const VIEWER_KEY = 'household-finances-viewer';
+G.viewer = (() => { try { return localStorage.getItem(VIEWER_KEY) === '1'; } catch { return false; } })();
+const ovLocked = () => G.viewer && route() === 'overview';
+async function checkViewer() {
+  if (G.viewerChecked || !G.driveId) return;
+  try {
+    const r = await gfetch(`${GRAPH}/me/drive?$select=id`); if (!r.ok) return;
+    const j = await r.json(); if (!j.id) return;
+    G.viewerChecked = true;
+    const v = String(j.id).toLowerCase() !== String(G.driveId).toLowerCase();
+    try { localStorage.setItem(VIEWER_KEY, v ? '1' : '0'); } catch {}
+    if (v !== G.viewer) { G.viewer = v; render(); }
+  } catch {}
+}
 
 /* ---------- persistence ---------- */
 function snapshot() {
@@ -113,6 +129,7 @@ async function loadRemote(quiet) {
   setSync('Saved to OneDrive');
   render();
   loadFeed(meta.parentReference);
+  checkViewer();
 }
 /* ---------- Nationwide balance feed: balances.csv, copied into the Dashboard folder each morning ---------- */
 // the file comes from Zoho Books (timestamp,account,balance,currency). Zoho's own Petty Cash and Undeposited Funds
@@ -1461,6 +1478,7 @@ function render() {
   const r = route();
   document.querySelectorAll('#tabs a, #bottomnav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + r ? 'page' : 'false'));
   renderDue();
+  document.body.classList.toggle('ov-ro', ovLocked());
   const main = $('#main');
   // Keep half-edited budget inputs and focused fields intact when data arrives
   const ae = document.activeElement;
@@ -1475,6 +1493,7 @@ function render() {
   }
   const fw = r === 'overview' && S.mode === 'graph' ? feedWarn() : null; // shown on phones too, where the tile has no room
   if (fw) banner = `<div class="banner feed-banner" role="status"><b>${esc(fw.short)}.</b> ${esc(fw.long)}</div>`;
+  if (r === 'overview' && G.viewer) banner += '<div class="banner ro-banner" role="note"><b>View only.</b> You can see the Overview but not change it. The other tabs can be edited as usual.</div>';
   if (S.mode === 'local') banner = '<div class="banner">Not connected to OneDrive yet (the page still needs its Microsoft client ID, see SETUP.md). Changes are kept in this browser only.</div>';
   const qid = document.activeElement && SEARCH_IDS.includes(document.activeElement.id) ? document.activeElement.id : null;
   const selStart = qid ? document.activeElement.selectionStart : 0;
@@ -1656,7 +1675,7 @@ const sortLists = group => [...document.querySelectorAll(`[data-sort-list="${gro
 const sortItems = list => [...list.querySelectorAll(':scope > [data-sort-item]')];
 const orderKey = group => sortLists(group).map(l => (l.dataset.group || l.dataset.col) + ':' + sortItems(l).map(x => x.dataset.sortItem).join(',')).join('|');
 document.addEventListener('pointerdown', e => {
-  const hdl = e.target.closest('.dh'); if (!hdl || e.button > 0 || sdrag) return;
+  const hdl = e.target.closest('.dh'); if (!hdl || e.button > 0 || sdrag || ovLocked()) return;
   const item = hdl.closest('[data-sort-item]'); if (!item) return;
   e.preventDefault();
   try { hdl.setPointerCapture(e.pointerId); } catch {}
@@ -1713,7 +1732,7 @@ document.addEventListener('pointerup', () => endSort(false));
 document.addEventListener('pointercancel', () => endSort(true));
 document.addEventListener('keydown', e => { if (sdrag && e.key === 'Escape') { e.preventDefault(); endSort(true); } });
 document.addEventListener('keydown', e => {
-  const hdl = e.target.closest && e.target.closest('.dh'); if (!hdl) return;
+  const hdl = e.target.closest && e.target.closest('.dh'); if (!hdl || ovLocked()) return;
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
   const item = hdl.closest('[data-sort-item]'), list = item && item.parentElement; if (!list) return;
   e.preventDefault();
@@ -1772,6 +1791,8 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
+  const OV_WRITE = ['open-sync', 'clear-paid', 'open-add', 'edit-line', 'cycle-open', 'toggle-inc', 'inc-edit', 'toggle-paid'];
+  if (ovLocked() && OV_WRITE.includes(act) && el.closest('#main')) { toast('The Overview is view only for you.'); return; }
   const DELS = ['del-pol', 'del-tri', 'del-pen', 'del-note', 'del-mort', 'del-over', 'del-deal', 'del-prop'];
   if (S.armedDelete && !(DELS.includes(act) && [el.dataset.id, el.dataset.did].includes(S.armedDelete))) {
     const was = S.armedDelete; S.armedDelete = null;
