@@ -1,53 +1,51 @@
-// Face ID lock: a privacy screen for this device only. It hides the page until Face ID (or Windows Hello,
-// a fingerprint, or the device PIN) is passed. It does not encrypt anything, and each device is set up on its own.
-// It uses a passkey that only lives in this device's keychain; nothing is sent to any server.
+// Face ID lock: a privacy screen for each device. It hides the page until Face ID (or Windows Hello,
+// a fingerprint, or the device PIN) is passed. It does not encrypt anything.
+// It's on by default: a device without the lock shows a "Set up Face ID" screen first. Each device needs this
+// once, because the passkey lives only in that device's keychain; nothing is sent to any server.
+// Devices that can't do Face ID / Windows Hello at all are let through without a lock.
 (() => {
   const KEY = 'household-finances-lock';          // the passkey's ID, saved on this device
+  const OFF = 'household-finances-lock-off';      // set when the lock was turned off on purpose (needs Face ID)
   const SEEN = 'household-finances-unlocked';     // when the app was last open and unlocked (this session only)
   const GRACE = 2 * 60 * 1000;                    // ask again after 2 minutes away
   const root = document.documentElement;
-  const NAME = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? 'Face ID lock' : 'device lock';
-  const lockId = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+  const APPLE = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+  const NAME = APPLE ? 'Face ID' : /Windows/.test(navigator.userAgent) ? 'Windows Hello' : 'your screen lock';  // what the device asks for
+  const LOCK = APPLE ? 'Face ID lock' : 'device lock';                                                          // what the footer link calls it
+  const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const rand = () => crypto.getRandomValues(new Uint8Array(32));
-  const id = lockId();
+  const id = get(KEY);
+  const supported = !!(window.PublicKeyCredential && navigator.credentials && window.crypto && crypto.getRandomValues);
+  const wantSetup = supported && !id && !get(OFF);
 
   const css = document.createElement('style');
   css.textContent = '.hf-locked body>:not(#hf-lock){visibility:hidden!important}' +
     '#hf-lock{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;gap:18px;' +
     'align-items:center;justify-content:center;background:var(--bg,#fff);color:var(--fg,#111);padding:24px;text-align:center}' +
-    '#hf-lock p{margin:0;font-size:13px;opacity:.75;min-height:1em}';
+    '#hf-lock p{margin:0;font-size:13px;opacity:.75;min-height:1em;max-width:340px}';
   document.head.append(css);
 
   const screen = document.createElement('div');
   screen.id = 'hf-lock';
-  screen.innerHTML = '<h2>Household Finances is locked</h2>' +
-    '<button type="button" class="btn primary">Unlock</button><p role="status"></p>' +
-    '<button type="button" class="link-btn">Can’t unlock? Sign out</button>';
-  const [unlockBtn, resetBtn] = screen.querySelectorAll('button');
-  const msg = screen.querySelector('p');
+  screen.innerHTML = wantSetup
+    ? '<h2>Protect Household Finances with ' + NAME + '</h2>' +
+      '<p>Each phone or computer needs this once. After that, the dashboard asks for ' + NAME + ' when you open it.</p>' +
+      '<button type="button" class="btn primary">Set up ' + NAME + '</button><p role="status"></p>'
+    : '<h2>Household Finances is locked</h2>' +
+      '<button type="button" class="btn primary">Unlock</button><p role="status"></p>' +
+      '<button type="button" class="link-btn">Can’t unlock? Sign out</button>';
+  const [mainBtn, resetBtn] = screen.querySelectorAll('button');
+  const msg = screen.querySelector('p[role=status]');
 
   const lock = () => { root.classList.add('hf-locked'); msg.textContent = ''; if (!screen.isConnected) document.body.append(screen); };
   const unlock = () => { root.classList.remove('hf-locked'); screen.remove(); sessionStorage.setItem(SEEN, Date.now()); };
   const recent = () => Date.now() - Number(sessionStorage.getItem(SEEN) || 0) < GRACE;
 
-  // Ask the device to confirm it's you, with the passkey saved when the lock was turned on
+  // Ask the device to confirm it's you, with the passkey saved when the lock was set up
   const verify = () => navigator.credentials.get({ publicKey: {
     challenge: rand(), userVerification: 'required', timeout: 60000,
-    allowCredentials: [{ type: 'public-key', id: Uint8Array.from(atob(lockId()), c => c.charCodeAt(0)) }]
+    allowCredentials: [{ type: 'public-key', id: Uint8Array.from(atob(get(KEY)), c => c.charCodeAt(0)) }]
   } });
-
-  unlockBtn.onclick = async () => {
-    try { await verify(); unlock(); }
-    catch { msg.textContent = 'Not unlocked. Tap Unlock to try again.'; }
-  };
-
-  // Signing out wipes the figures saved on this device, so it is safe to remove the lock at the same time.
-  // You then need your Microsoft password to get back in.
-  resetBtn.onclick = () => {
-    try { localStorage.removeItem(KEY); } catch {}
-    const so = document.getElementById('signout-btn');
-    if (so && !so.hidden) so.click(); else location.reload();
-  };
 
   async function turnOn() {
     try {
@@ -59,21 +57,45 @@
         timeout: 60000
       } });
       localStorage.setItem(KEY, btoa(String.fromCharCode(...new Uint8Array(cred.rawId))));
+      localStorage.removeItem(OFF);
       sessionStorage.setItem(SEEN, Date.now());
       location.reload();
-    } catch (e) { alert('The ' + NAME + ' was not turned on. ' + (e && e.message ? e.message : '')); }
+    } catch (e) {
+      if (screen.isConnected) msg.textContent = NAME[0].toUpperCase() + NAME.slice(1) + ' wasn’t set up. Tap the button to try again.';
+      else alert('The ' + LOCK + ' was not turned on. ' + (e && e.message ? e.message : ''));
+    }
   }
 
   // Turning it off needs Face ID too, so someone holding your unlocked phone can't just switch it off
   async function turnOff() {
-    try { await verify(); } catch { alert('The ' + NAME + ' is still on, because it wasn’t confirmed that it’s you.'); return; }
-    localStorage.removeItem(KEY); sessionStorage.removeItem(SEEN); location.reload();
+    try { await verify(); } catch { alert('The ' + LOCK + ' is still on, because it wasn’t confirmed that it’s you.'); return; }
+    localStorage.removeItem(KEY); localStorage.setItem(OFF, '1'); sessionStorage.removeItem(SEEN); location.reload();
   }
 
-  if (id && !recent()) lock();
+  if (wantSetup) {
+    mainBtn.onclick = turnOn;
+    lock();
+    // a device with no Face ID / Windows Hello / fingerprint can't have the lock: let it through
+    if (PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+      PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(ok => { if (!ok) unlock(); }, () => unlock());
+    }
+  } else {
+    mainBtn.onclick = async () => {
+      try { await verify(); unlock(); }
+      catch { msg.textContent = 'Not unlocked. Tap Unlock to try again.'; }
+    };
+    // Signing out wipes the figures saved on this device, so it is safe to remove the lock at the same time.
+    // You then need your Microsoft password to get back in (and you'll be asked to set up the lock again).
+    if (resetBtn) resetBtn.onclick = () => {
+      try { localStorage.removeItem(KEY); } catch {}
+      const so = document.getElementById('signout-btn');
+      if (so && !so.hidden) so.click(); else location.reload();
+    };
+    if (id && !recent()) lock();
+  }
 
   document.addEventListener('visibilitychange', () => {
-    if (!lockId()) return;
+    if (!get(KEY)) return;
     if (document.hidden) {
       if (!root.classList.contains('hf-locked')) sessionStorage.setItem(SEEN, Date.now());
       lock();                                      // hides the figures in the app switcher
@@ -82,12 +104,12 @@
 
   // "Turn on / off Face ID lock" link at the bottom of the page
   document.addEventListener('DOMContentLoaded', () => {
-    if (!window.PublicKeyCredential) return;
+    if (!supported) return;
     const foot = document.querySelector('footer'); if (!foot) return;
     const sep = document.createElement('span'); sep.setAttribute('aria-hidden', 'true'); sep.textContent = '·';
     const link = document.createElement('button');
     link.type = 'button'; link.className = 'link-btn';
-    link.textContent = id ? 'Turn off ' + NAME : 'Turn on ' + NAME;
+    link.textContent = (id ? 'Turn off ' : 'Turn on ') + LOCK;
     link.onclick = id ? turnOff : turnOn;
     foot.append(sep, link);
   });
