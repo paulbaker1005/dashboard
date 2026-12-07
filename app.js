@@ -1421,14 +1421,7 @@ function stamp(iso) {
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 const balSource = b => b.source === 'feed' ? 'Nationwide feed' : b.source === 'bank' ? 'Bank sync' : 'Manual update';
-// the newest transaction Zoho has received from Nationwide: the feed is only as current as this (pending payments never appear)
-function bankDataTo() {
-  const st = S.feedStatus && S.feedStatus.latestTransaction;
-  const tx = S.txns && S.txns.length ? S.txns.reduce((m, t) => t.date > m ? t.date : m, '') : '';
-  const d = [st, tx].filter(Boolean).sort().pop();
-  return d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
-}
-const balLine = b => balSource(b) + ' ' + stamp(b.asOf) + (b.source === 'feed' && bankDataTo() ? ' · bank data to ' + bankDataTo() : '');
+const balLine = b => balSource(b) + ' ' + stamp(b.asOf);
 function timeAgo(iso) {
   if (!iso) return '';
   const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
