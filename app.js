@@ -223,16 +223,24 @@ async function openSharedLink(link) {
   }
   setFile(it.parentReference.driveId, it.id);
 }
-// pick up changes made on another device when you come back to this one
-document.addEventListener('visibilitychange', async () => {
+// every time the page comes back on screen (switching back to the app, unlocking the phone, returning to the tab):
+// reload the bank feed (balance, transactions, status) and any changes made on another device
+let lastReturn = 0;
+async function refreshOnReturn() {
   if (document.visibilityState !== 'visible' || S.mode !== 'graph' || G.pending) return;
+  if (Date.now() - lastReturn < 15000) return; // several of these events can fire together: once is enough
+  lastReturn = Date.now();
   if (G.saving) await G.saving.catch(() => {}); // let any save in progress finish first
   try {
     const m = await gfetch(itemUrl()); if (!m.ok) return;
     const meta = await m.json();
     if (meta.eTag && meta.eTag !== G.etag) { await loadRemote(true); toast('Updated with changes from another device.'); }
+    else await loadFeed(meta.parentReference); // loadRemote already reloads the feed
   } catch {}
-});
+}
+document.addEventListener('visibilitychange', refreshOnReturn);
+window.addEventListener('pageshow', e => { if (e.persisted) refreshOnReturn(); }); // Safari restoring the page from memory
+window.addEventListener('focus', refreshOnReturn);
 
 /* ---------- domain ---------- */
 const items = () => (S.budget && S.budget.items) || [];
