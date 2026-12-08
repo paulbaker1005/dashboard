@@ -209,6 +209,11 @@ function feedWarn() {
   const ranH = st && st.ranAt ? (Date.now() - Date.parse(st.ranAt)) / 3.6e6 : f ? f.ageH : null;
   if (ranH != null && ranH > 36)
     return { short: 'Feed not updated', long: `The daily balance-feed job hasn't run since ${fmtDate(isoOf(new Date(Date.now() - ranH * 3.6e6)))}. Check it on GitHub (balance-feed → Actions); GitHub emails you when it fails.` };
+  // the job tries at 06:45, 07:15, 07:45 and 08:15 and only saves a balance once Zoho's refresh has finished that day
+  const okDay = st && /^\d{4}-\d{2}-\d{2}/.test(st.lastSuccess || '') ? st.lastSuccess.slice(0, 10) : null;
+  const nowD = new Date();
+  if (okDay && okDay < todayISO() && nowD.getHours() * 60 + nowD.getMinutes() >= 8 * 60 + 20)
+    return { short: 'Not updated today', long: `Zoho hadn’t finished getting today’s figures from Nationwide by the last try at 08:15, so this is the balance from ${fmtDate(okDay)}. Use Update to enter today’s balance by hand, or run the feed again later on GitHub (balance-feed → Actions → Run workflow).` };
   const left = st && st.consentDaysLeft !== '' && st.consentDaysLeft != null ? Number(st.consentDaysLeft) : NaN;
   if (isFinite(left) && left <= 7)
     return { short: `Renew in ${left} day${left === 1 ? '' : 's'}`, long: `The Nationwide connection in Zoho runs out in ${left} day${left === 1 ? '' : 's'}. ${fix}` };
