@@ -594,7 +594,15 @@ const DUE_LEAD = { energy: 60, id: 183, nhbc: 183, other: 45 };
 const ID_DOCS = [['passport', 'Passport'], ['licence', 'Driving licence']];
 const idPeople = ins => {
   const saved = (ins && ins.ids) || [];
-  return saved.length ? saved.map(p => Object.assign({}, p, { name: p.name || 'Person' })) : [{ id: 'p1', name: 'Person 1' }, { id: 'p2', name: 'Person 2' }];
+  if (!saved.length) return [{ id: 'p1', name: 'Person 1' }, { id: 'p2', name: 'Person 2' }];
+  // one card per person: entries with the same name (e.g. saved by an older version of the page) are shown as one
+  const out = [];
+  for (const p of saved) {
+    const same = out.find(o => o.name === (p.name || 'Person'));
+    if (same) { for (const [k, v] of Object.entries(p)) if (k !== 'id' && k !== 'name' && v && !same[k]) same[k] = v; }
+    else out.push(Object.assign({}, p, { name: p.name || 'Person' }));
+  }
+  return out;
 };
 function dueAction(r) {
   if (r.kind === 'id') return 'data-act="go" data-r="insurance"';
@@ -1867,6 +1875,15 @@ function solToggle(keys) {
   const all = keys.every(k => solHide.has(k)); keys.forEach(k => all ? solHide.delete(k) : solHide.add(k));
   try { localStorage.setItem(SOL_HIDE_KEY, JSON.stringify([...solHide])); } catch {}
 }
+// the money beside a bar's kWh in its tooltip: import costs at the peak / off-peak rates, export earns at the export rate.
+// The figures come from solDay, which uses the rates in force on each day, so a tariff change is priced correctly.
+const SOL_MONEY = { imp: ['peakCost', 'offCost'], peak: ['peakCost'], off: ['offCost'], exp: ['earned'] };
+function solCostTip(b, k) {
+  const ks = SOL_MONEY[k]; if (!ks) return '';
+  const v = ks.map(x => b[x]).filter(x => x != null); if (!v.length) return '';
+  const m = v.reduce((s, x) => s + x, 0);
+  return k === 'exp' ? ` · earned ${money(m)}` : ` · ${money(m)}`;
+}
 function solChart(buckets, unitLabel, opt = {}) {
   const segs = (b, [k, , parts]) => {
     const shown = parts.filter(([p]) => !solHide.has(p)); if (!shown.length) return [];
@@ -1895,7 +1912,7 @@ function solChart(buckets, unitLabel, opt = {}) {
     const x0 = L + i * bw, gx = x0 + (bw - (3 * barW + 2 * gap)) / 2;
     solBars().forEach((grp, j) => { g += stack(gx + j * (barW + gap), segs(b, grp)); });
     if (i % every === 0) g += `<text class="sc-ax" x="${x0 + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.lab)}</text>`;
-    const tip = `${b.tip}\n` + solBars().map(([k, l, parts]) => `${l}: ${kwh1(b[k])}${parts.length > 1 && b[k] != null ? ` (${parts.map(([p, pl]) => `${pl} ${kwh1(b[p])}`).join(', ')})` : ''}`).join('\n');
+    const tip = `${b.tip}\n` + solBars().map(([k, l, parts]) => `${l}: ${kwh1(b[k])}${b[k] != null ? solCostTip(b, k) : ''}${parts.length > 1 && b[k] != null ? ` (${parts.map(([p, pl]) => `${pl} ${kwh1(b[p])}${solCostTip(b, p)}`).join(', ')})` : ''}`).join('\n');
     g += `<rect class="sc-hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\n/g, ', '))}"/>`;
   });
   const na = k => opt.noGen && (k === 'bat' || k === 'roof');
@@ -1952,7 +1969,10 @@ function solarFeedHtml() {
       if (e > 0) { b.imp += e; b[inOff(m, en.elec) ? 'off' : 'peak'] += e; } else b.exp -= e; });
     // scale the meter's readings to the app's day totals, so the hours add up to the summary
     const si = sum(hr, b => b.imp), se = sum(hr, b => b.exp), fi = si && d.imp != null ? d.imp / si : 1, fe = se && d.exp != null ? d.exp / se : 1;
-    hr.forEach(b => { b.imp *= fi; b.off *= fi; b.peak *= fi; b.exp *= fe; });
+    // each hour's cost at the rates in force that day (from Home › Energy tariffs and its history)
+    const pk = rateAt(en, 'elec', 'peak', d.ds), op = rateAt(en, 'elec', 'offpeak', d.ds) ?? pk, ex = rateAt(en, 'exp', 'rate', d.ds);
+    hr.forEach(b => { b.imp *= fi; b.off *= fi; b.peak *= fi; b.exp *= fe;
+      b.peakCost = pk != null ? b.peak * pk / 100 : null; b.offCost = op != null ? b.off * op / 100 : null; b.earned = ex != null ? b.exp * ex / 100 : null; });
     buckets = gc.length ? hr : null; unit = 'kWh each hour';
   } else if (view === 'year') {
     buckets = Array.from({ length: 12 }, (_, m) => { const mm = from.slice(0, 4) + '-' + String(m + 1).padStart(2, '0'), x = solTotal(list.filter(d => d.ds.startsWith(mm)));
