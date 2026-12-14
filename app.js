@@ -732,7 +732,6 @@ function viewInsurance() {
         </div></div>
       <div class="ins-block"><span class="sec-h">Driving licence</span>
         <div class="car-dates">
-          <label class="date-f"><span>Licence number</span><input class="mono-in" data-act="veh" data-id="${esc(v.id)}" data-f="licenceNo" value="${esc(v.licenceNo || '')}" maxlength="20" placeholder="16 characters" autocomplete="off"></label>
           <label class="date-f"><span>Held since</span><input type="date" data-act="veh" data-id="${esc(v.id)}" data-f="licenceDate" value="${esc(v.licenceDate || '')}">${v.licenceDate ? `<em class="chip">${esc(Math.floor(-daysUntil(v.licenceDate) / 365.25))} yrs</em>` : ''}</label>
         </div></div>
     </div>`;
@@ -3405,11 +3404,10 @@ document.addEventListener('change', async e => {
     const f = t.dataset.f;
     let val = t.value.trim();
     if (f === 'reg') val = val.toUpperCase().replace(/\s+/g, ' ');
-    if (f === 'licenceNo') val = val.toUpperCase().replace(/\s+/g, '');
     if ((f === 'reg' || f === 'owner') && !val) { t.value = v[f] || ''; return; }
     v[f] = val || null; S.insurance = ins; t.value = val;
     S.pendingRender = true; // chips and tab names refresh once you leave the boxes
-    const msg = { reg: 'Registration updated.', owner: 'Driver updated.', licenceNo: 'Licence number saved.', licenceDate: 'Licence date saved.' };
+    const msg = { reg: 'Registration updated.', owner: 'Driver updated.', licenceDate: 'Licence date saved.' };
     try { await saveFin('insurance'); toast(msg[f] || 'Date updated.'); } catch {}
   }
 });
