@@ -1,0 +1,26 @@
+# Only the page's code goes to GitHub. Your data never does.
+finances-data.json
+*.json
+!package.json
+Backups/
+backups/
+*backup*
+# local notes that mention folders on this PC
+SETUP.md
+# OneDrive / Windows clutter
+desktop.ini
+Thumbs.db
+~$*
+Receipts/
+receipts/
+# attachments, filed by dashboard section
+Documents/
+documents/
+# balance feed from Zoho (copied in by the scheduled task)
+*.csv
+# Zoho script and secrets never go to GitHub
+zoho_balance.py
+*.env
+.env
+# temporary files
+*.tmp
