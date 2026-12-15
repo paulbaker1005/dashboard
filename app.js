@@ -2894,6 +2894,12 @@ function showVals() {
 
 /* ---------- rail pop-ups: Coming up (bell) and Settings (gear) ---------- */
 let railPop = null;
+// the daily jobs and when cron-job.org starts them (read-only: change them at https://console.cron-job.org/jobs, and in balance-feed/cron.py)
+const JOBS = [
+  { name: 'Overview', note: 'Bank balance', times: '06:45, retries to 08:45' },
+  { name: 'Solar', note: 'Yesterday\'s figures from the battery system', times: '06:45, retries to 08:45' },
+  { name: 'Cover', note: 'Car battery % and the phone alert', times: '19:00' }
+];
 function paintPop() {
   const p = $('#rail-pop'); if (!p) return;
   if (railPop === 'bell') {
@@ -2910,6 +2916,8 @@ function paintPop() {
       ${who || sync ? `<div class="pop-acct">${who ? `<b>${esc(who)}</b>` : ''}${sync ? `<span>${esc(sync)}</span>` : ''}</div>` : ''}
       <div class="pop-sec">Display</div>
       <button type="button" class="pop-sw pop-keep" data-act="hide-vals" role="switch" aria-checked="${hideVals}"><span>Hide values<small>£ figures on Overview, Savings, Mortgage and Pension show as £xxx</small></span><span class="sw${hideVals ? ' on' : ''}"></span></button>
+      <div class="pop-sec">Scheduled jobs</div>
+      <div class="pop-jobs">${JOBS.map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs), which is where the times are changed. Retries run every 30 min (07:15, 07:45, 08:15, 08:45) and stop once that day's figures are saved.</small></div>
       <div class="pop-sec">Your data</div>
       <div class="pop-acts"><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label></div>
       ${G.account ? '<div class="pop-acts pop-out"><button class="btn danger" data-act="signout">Sign out</button></div>' : ''}`;
