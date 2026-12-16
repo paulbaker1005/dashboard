@@ -659,16 +659,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 }
 @media (max-width:699px){
   .kpis{gap:12px}
-  /* once scrolled, the pinned 2x2 strip folds into four small tiles in one row */
-  .kpis.sticky.stuck{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-  .kpis.sticky.stuck .kpi{padding:8px 8px;border-radius:10px;gap:2px}
-  .kpis.sticky.stuck .kpi .lab{font-size:10px;line-height:1.2}
-  .kpis.sticky.stuck .kpi .val{font-size:15px;letter-spacing:-.01em}
-  .kpis.sticky.stuck .kpi .sub,.kpis.sticky.stuck .tile-btn{display:none}
 }
-
-/* Hide values: £ figures read £xxx (app.js), and number boxes are blurred */
-body.hide-vals :is(#main,#drawer,.sheet) :is(textarea,input:not([type=date]):not([type=time]):not([type=checkbox]):not([type=file])){color:transparent;text-shadow:0 0 9px var(--fg)}
 .vals-btn[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
 .pop-sw{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:8px 12px;border:0;border-radius:var(--r-btn);background:transparent;color:var(--fg);font:inherit;font-size:14px;font-weight:500;text-align:left;cursor:pointer}
 .pop-sw:hover{background:var(--surface-2)}
@@ -849,10 +840,6 @@ body::before{background:var(--bg)}
   .grab,.sheet>h3{touch-action:none;-webkit-user-select:none;user-select:none}
   .toast{border-radius:18px}
   body:has(.sheet-back:not([hidden])) .toast{bottom:auto;top:calc(16px + env(safe-area-inset-top,0px))}
-  /* the pinned strip: label and figure only, so nothing collides */
-  .kpis.sticky.stuck .kpi-b{display:none}
-  .kpis.sticky.stuck .kpi .lab{padding-right:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:2.4em}
-  .kpis.sticky.stuck .kpi .val{font-size:clamp(12.5px,3.6vw,15px)}
   /* a late payment's note goes under its name instead of pushing the name out */
   .bill .name:has(small.late,small.bank){flex-wrap:wrap;row-gap:0}
   .bill .name:has(small.late,small.bank) span{flex:1 0 100%}
@@ -863,6 +850,29 @@ body::before{background:var(--bg)}
 @media (max-width:1023px){
   .kpi.hero .tile-btn{position:relative;top:auto;right:auto;margin-top:6px;padding:4px 12px;font-size:12px}
   .bn-track a svg,.bn-track a span{opacity:.82}
+}
+
+/* phones and tablets: a solid header that reaches the very top of the screen. An iPhone blurs whatever sits under its
+   status bar unless the bar there is one plain colour, which made the header look fuzzy */
+.kpi-strip{display:none}
+@media (max-width:1023px){
+  body::before{display:none}
+  .top{top:0;margin-top:calc(0px - env(safe-area-inset-top,0px));padding-top:env(safe-area-inset-top,0px);background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .top::after{background:linear-gradient(var(--bg),transparent)}
+  .kpis.sticky{top:var(--hdr-h,64px)}
+}
+/* phones: the tiles scroll away with the page; a small copy then slides out from under the header. It floats over the
+   page and never changes its height, so nothing jumps */
+@media (max-width:699px){
+  .kpis.sticky{position:static}
+  .top>.wrap{position:relative;z-index:2;background:var(--bg)}
+  .kpi-strip{z-index:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;position:absolute;left:0;right:0;top:100%;padding:2px 16px 8px;background:var(--bg);visibility:hidden;opacity:0;transform:translateY(-60%);transition:transform .38s var(--spring),opacity .2s,visibility 0s .38s;pointer-events:none}
+  .kpi-strip::after{content:"";position:absolute;left:0;right:0;top:100%;height:14px;background:linear-gradient(var(--bg),transparent)}
+  .kpi-strip.on{visibility:visible;opacity:1;transform:none;transition-delay:0s}
+  .ks{display:flex;flex-direction:column;justify-content:space-between;gap:2px;min-width:0;padding:7px 8px;border-radius:10px;background:var(--surface);border:1px solid var(--line)}
+  .ks span{font-size:10.5px;line-height:1.2;font-weight:500;color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .ks b{font-size:clamp(12px,3.6vw,15px);font-weight:700;letter-spacing:-.015em;white-space:nowrap}
+  .ks.hero{background:var(--fill);border-color:var(--fill);color:var(--accent-fg)} .ks.hero span{color:inherit}
 }
 
 /* the device's own accessibility settings */
@@ -893,6 +903,7 @@ body::before{background:var(--bg)}
     <button type="button" class="theme-btn vals-btn" data-act="hide-vals" aria-label="Hide values" aria-pressed="false"></button>
     <button type="button" class="theme-btn" id="theme-btn" data-act="theme" aria-label="Colour mode"></button>
   </div>
+  <div class="kpi-strip" id="kpi-strip" aria-hidden="true"></div>
 </header>
 
 <main class="wrap" id="main" aria-live="polite"></main>
@@ -1170,6 +1181,6 @@ body::before{background:var(--bg)}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-16g"></script>
+<script src="app.js?v=2026-12-16h"></script>
 </body>
 </html>

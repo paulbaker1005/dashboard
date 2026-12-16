@@ -2544,6 +2544,7 @@ function render() {
   main.innerHTML = banner + ROUTES[r]();
   paintDrawer();
   if (valsHidden()) { maskText(main); maskText($('#drawer')); }
+  paintStrip();
   if (qid) { const q = document.getElementById(qid); if (q) { q.focus(); try { q.setSelectionRange(selStart, selStart); } catch {} } }
 }
 
@@ -3632,11 +3633,19 @@ const hdr = document.querySelector('.top');
 const setHdr = () => document.documentElement.style.setProperty('--hdr-h', hdr.offsetHeight + 'px');
 setHdr();
 try { new ResizeObserver(setHdr).observe(hdr); } catch { window.addEventListener('resize', setHdr); }
-window.addEventListener('scroll', () => {
-  const k = document.querySelector('.kpis.sticky'); if (!k) return;
-  const was = k.classList.contains('stuck');
-  k.classList.toggle('stuck', was ? window.scrollY > 24 : k.getBoundingClientRect().top <= hdr.getBoundingClientRect().bottom + 1 && window.scrollY > 120);
-}, { passive: true });
+// on a phone, a small copy of the Overview tiles slides out from under the header once the real ones have scrolled away
+function paintStrip() {
+  const s = $('#kpi-strip'), k = document.querySelector('.kpis.sticky'); if (!s) return;
+  s.innerHTML = k ? [...k.querySelectorAll('.kpi')].map(t => { const v = t.querySelector('.val');
+    return `<div class="ks${t.classList.contains('hero') ? ' hero' : ''}"><span>${esc(t.querySelector('.lab').textContent.trim())}</span><b class="${v.classList.contains('pos') ? 'pos' : v.classList.contains('neg') ? 'neg' : ''}">${esc(v.textContent.trim())}</b></div>`; }).join('') : '';
+  onScroll();
+}
+function onScroll() {
+  const k = document.querySelector('.kpis.sticky'), s = $('#kpi-strip'), line = hdr.getBoundingClientRect().bottom;
+  s.classList.toggle('on', !!k && k.getBoundingClientRect().bottom < line);
+  if (k) k.classList.toggle('stuck', window.scrollY > 8 && k.getBoundingClientRect().top <= line + 1);
+}
+window.addEventListener('scroll', onScroll, { passive: true });
 
 /* ---------- boot ---------- */
 async function boot() {
