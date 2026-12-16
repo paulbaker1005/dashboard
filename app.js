@@ -1320,7 +1320,7 @@ function placeNav() {
   n.style.setProperty('--nx', (ba.offsetLeft + ba.offsetWidth / 2 - 48) + 'px');
   if (tr.offsetWidth) {
     const left = Math.max(0, ba.offsetLeft - (tr.clientWidth - ba.offsetWidth) / 2);
-    try { tr.scrollTo({ left, behavior: still ? 'auto' : 'smooth' }); } catch { tr.scrollLeft = left; }
+    try { tr.scrollTo({ left, behavior: still ? 'auto' : scrollHow() }); } catch { tr.scrollLeft = left; }
     navFirst = false;
   }
   navFades();
@@ -2547,10 +2547,39 @@ function render() {
   if (qid) { const q = document.getElementById(qid); if (q) { q.focus(); try { q.setSelectionRange(selStart, selStart); } catch {} } }
 }
 
+/* ---------- movement: one spring for panels, sheets, pop-ups and the toast ----------
+   p runs from 0 (in place) to 1 (away). A new target starts from wherever p is now, at the speed it already has,
+   so anything can be turned round half way. damping 1 settles without bounce; response is how quick it feels, in seconds. */
+const CALM = matchMedia('(prefers-reduced-motion: reduce)');
+const scrollHow = () => CALM.matches ? 'auto' : 'smooth';
+function mover(draw, p = 1) {
+  const m = { p, v: 0, raf: 0, set(x) { cancelAnimationFrame(m.raf); m.p = x; draw(x); }, to(target, o = {}) {
+    cancelAnimationFrame(m.raf); if (o.v !== undefined) m.v = o.v;
+    const w = 2 * Math.PI / (o.response || .34), z = o.damping || 1; let last = performance.now();
+    const end = () => { m.p = target; m.v = 0; draw(target); if (o.done) o.done(); };
+    if (document.hidden) { end(); return; }
+    const step = now => {
+      let dt = Math.min(.5, Math.max(0, (now - last) / 1000)); last = now;
+      for (; dt > 0; dt -= .004) { const h = Math.min(dt, .004); m.v += (-w * w * (m.p - target) - 2 * z * w * m.v) * h; m.p += m.v * h; }
+      if (Math.abs(m.p - target) < .0015 && Math.abs(m.v) < .03) { end(); return; }
+      draw(m.p); m.raf = requestAnimationFrame(step);
+    };
+    draw(m.p); m.raf = requestAnimationFrame(step);
+  } };
+  return m;
+}
+const seen = p => String(Math.min(1, Math.max(0, 1 - p)));
+// speed of a drag over its last 100 ms (px per second), and where a flick at that speed would coast to
+function track() { let h = []; return { add(x) { const t = performance.now(); h.push([t, x]); h = h.filter(q => t - q[0] < 100); }, v() { const t = performance.now(); h = h.filter(q => t - q[0] < 100); if (h.length < 2) return 0; const a = h[0], b = h[h.length - 1]; return b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) * 1000 : 0; } }; }
+const coast = v => v / 1000 * .99 / (1 - .99);
+const rubber = (x, size) => x * size * .55 / (size + .55 * Math.abs(x));
+document.addEventListener('touchstart', () => {}, { passive: true }); // lets iPhone show the pressed look straight away
+let lastPress = null; document.addEventListener('pointerdown', e => { lastPress = { x: e.clientX, y: e.clientY }; }, true);
+
 /* ---------- details drawer: slides in from the right; full screen with a Back button on a phone ----------
    Views call drawerSet({ page, k, keys, title, body }) while drawing; render() then paints it here.
    Opening adds a history entry, so the browser's back (or the iPhone swipe from the left edge) closes it. */
-let drawerOut = null, drawerShown = null, drawerHist = false, drawerTimer = null;
+let drawerOut = null, drawerShown = null, drawerHist = false, drawerMove = null;
 const drawerSet = o => { drawerOut = o; };
 const DR_BACK = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>';
 const DR_PREV = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
@@ -2559,7 +2588,7 @@ const DR_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke
 function drawerEl() {
   let back = $('#drawer-back'); if (back) return back;
   back = document.createElement('div'); back.id = 'drawer-back'; back.className = 'drawer-back'; back.hidden = true;
-  back.innerHTML = '<aside class="drawer" id="drawer" role="dialog" aria-modal="true" tabindex="-1"></aside>';
+  back.innerHTML = '<div class="scrim"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" tabindex="-1"></aside>';
   document.body.appendChild(back);
   back.addEventListener('click', e => { if (e.target === back) closeDrawer(); });
   back.addEventListener('focusout', () => setTimeout(() => { // catch up on a redraw skipped while a box had focus
@@ -2568,10 +2597,18 @@ function drawerEl() {
   }, 0));
   // added to the Home Screen there's no browser back gesture, so swipe right from the left edge to close
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-  let sw = null; const dr = back.firstChild;
-  dr.addEventListener('touchstart', e => { const t = e.touches[0]; sw = standalone && t.clientX < 28 ? { x: t.clientX, dx: 0 } : null; }, { passive: true });
-  dr.addEventListener('touchmove', e => { if (!sw) return; sw.dx = Math.max(0, e.touches[0].clientX - sw.x); dr.style.transform = `translateX(${sw.dx}px)`; }, { passive: true });
-  dr.addEventListener('touchend', () => { if (!sw) return; const go = sw.dx > 90; sw = null; dr.style.transform = ''; if (go) closeDrawer(); });
+  let sw = null; const dr = back.lastChild, scrim = back.firstChild;
+  drawerMove = mover(p => { scrim.style.opacity = seen(p); if (CALM.matches) { dr.style.opacity = seen(p); dr.style.transform = ''; } else { dr.style.opacity = ''; dr.style.transform = p ? `translateX(${p * 100}%)` : ''; } });
+  dr.addEventListener('touchstart', e => { const t = e.touches[0]; sw = standalone && t.clientX < 28 ? { x: t.clientX, y: t.clientY, on: false, tr: track() } : null; }, { passive: true });
+  dr.addEventListener('touchmove', e => {
+    if (!sw) return; const t = e.touches[0], dx = t.clientX - sw.x;
+    if (!sw.on) { if (Math.abs(t.clientY - sw.y) > 10) { sw = null; return; } if (dx < 10) return; sw.on = true; sw.x = t.clientX; sw.tr.add(t.clientX); return; }
+    sw.tr.add(t.clientX); drawerMove.set(Math.max(0, dx) / dr.offsetWidth);
+  }, { passive: true });
+  const swEnd = cancel => { if (!sw) return; const s = sw; sw = null; if (!s.on) return;
+    const w = dr.offsetWidth, v = cancel ? 0 : s.tr.v(); drawerMove.v = v / w;
+    if (!cancel && drawerMove.p * w + coast(v) > w / 2) closeDrawer(); else drawerMove.to(0); };
+  dr.addEventListener('touchend', () => swEnd(false)); dr.addEventListener('touchcancel', () => swEnd(true));
   return back;
 }
 function paintDrawer() {
@@ -2579,7 +2616,7 @@ function paintDrawer() {
   if (!d) {
     if (!back.hidden && !back.classList.contains('out')) { // slide away
       back.classList.add('out'); document.body.classList.remove('drawer-open');
-      clearTimeout(drawerTimer); drawerTimer = setTimeout(() => { back.hidden = true; back.classList.remove('out'); dr.innerHTML = ''; }, 200);
+      drawerMove.to(1, { done: () => { back.hidden = true; back.classList.remove('out'); dr.innerHTML = ''; } });
     }
     drawerShown = null; drawerHist = false; setWide(false); return;
   }
@@ -2597,8 +2634,8 @@ function paintDrawer() {
   dr.setAttribute('aria-modal', String(!DESK.matches || inspWide));
   dr.querySelector('.drawer-b').scrollTop = sc;
   if (fresh) {
-    clearTimeout(drawerTimer); back.classList.remove('out'); back.hidden = false; document.body.classList.add('drawer-open');
-    back.classList.remove('in'); void back.offsetWidth; back.classList.add('in');
+    back.classList.remove('out'); back.hidden = false; document.body.classList.add('drawer-open');
+    drawerMove.to(0);
     dr.focus({ preventScroll: true });
     if (!drawerHist) { try { history.pushState({ drawer: 1 }, '', location.href); drawerHist = true; } catch {} }
   }
@@ -2618,7 +2655,7 @@ function closeDrawer(fromHistory) {
   render();
 }
 window.addEventListener('popstate', () => { if (drawerShown) { drawerHist = false; closeDrawer(true); } });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && drawerShown && ![...document.querySelectorAll('.sheet-back')].some(s => !s.hidden)) closeDrawer(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && drawerShown && ![...document.querySelectorAll('.sheet-back')].some(s => !s.hidden && !s.classList.contains('out'))) closeDrawer(); });
 
 /* ---------- chart tooltips: any element with data-tip ---------- */
 function tipEl() { let t = $('#chart-tip'); if (!t) { t = document.createElement('div'); t.id = 'chart-tip'; t.className = 'chart-tip'; t.hidden = true; document.body.appendChild(t); } return t; }
@@ -2633,9 +2670,56 @@ document.addEventListener('pointermove', e => {
 
 /* ---------- sheets & toast ---------- */
 let toastTimer;
-function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 3200); }
-function openSheet(id) { document.querySelectorAll('.sheet-back').forEach(s => s.hidden = s.id !== id); const f = $('#' + id).querySelector('input:not([type=file]),select'); if (f) setTimeout(() => f.focus(), 30); }
-function closeSheets() { document.querySelectorAll('.sheet-back').forEach(s => s.hidden = true); }
+const toastMove = mover(p => { const t = $('#toast'); t.style.opacity = seen(p); t.style.transform = `translate(-50%,${CALM.matches ? 0 : p * 18}px)`; });
+function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; toastMove.to(0); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastMove.to(1, { done: () => { t.hidden = true; } }), 3200); }
+/* sheets rise from the bottom edge on a phone (and can be pulled back down by the handle or title); on a wider screen they grow from where you clicked */
+const PHONE = matchMedia('(max-width:699px)'), sheetMoves = new Map();
+function sheetMove(back) {
+  let m = sheetMoves.get(back); if (m) return m;
+  const sh = back.querySelector('.sheet'), scrim = document.createElement('div'), grab = document.createElement('div');
+  scrim.className = 'scrim'; back.prepend(scrim); grab.className = 'grab'; grab.setAttribute('aria-hidden', 'true'); sh.prepend(grab);
+  m = mover(p => {
+    scrim.style.opacity = seen(p); const slide = PHONE.matches && !CALM.matches;
+    sh.style.opacity = slide ? '' : seen(p);
+    sh.style.transform = !p || CALM.matches ? '' : slide ? `translateY(${p * 100}%)` : `scale(${1 - .06 * p})`;
+  });
+  sheetMoves.set(back, m);
+  let d = null;
+  sh.addEventListener('input', () => { sh.dataset.typed = '1'; });
+  sh.addEventListener('pointerdown', e => {
+    if (!PHONE.matches || e.button > 0 || !e.target.closest('.grab,.sheet>h3')) return;
+    const h = sh.offsetHeight; sh.setPointerCapture(e.pointerId); m.set(m.p); m.v = 0; // catches it even while it is still moving
+    d = { id: e.pointerId, h, y: e.clientY - m.p * h, tr: track() }; d.tr.add(e.clientY);
+  });
+  sh.addEventListener('pointermove', e => {
+    if (!d || e.pointerId !== d.id) return; d.tr.add(e.clientY); const y = e.clientY - d.y;
+    m.set((y < 0 || sh.dataset.typed ? rubber(y, d.h) * (sh.dataset.typed ? .4 : 1) : y) / d.h); // with something typed it only gives a little, so nothing is lost
+  });
+  const up = e => {
+    if (!d || e.pointerId !== d.id) return; const s = d, v = e.type === 'pointerup' ? s.tr.v() : 0; d = null;
+    const typed = sh.dataset.typed, pulled = m.p * s.h + coast(v) > s.h / 2;
+    m.v = typed ? 0 : v / s.h;
+    if (pulled && !typed) closeSheets(); else m.to(0);
+    if (typed && e.type === 'pointerup' && e.clientY - s.y > s.h / 4) toast('Save or Cancel first, so nothing you typed is lost.');
+  };
+  sh.addEventListener('pointerup', up); sh.addEventListener('pointercancel', up);
+  return m;
+}
+function openSheet(id) {
+  const back = $('#' + id), sh = back.querySelector('.sheet'), m = sheetMove(back);
+  document.querySelectorAll('.sheet-back').forEach(s => { if (s !== back && !s.hidden) { if (sheetMoves.has(s)) sheetMoves.get(s).set(1); s.classList.remove('out'); s.hidden = true; } });
+  delete sh.dataset.typed;
+  if (back.hidden) { back.hidden = false; m.v = 0; m.set(1); sh.scrollTop = 0; sh.style.transformOrigin = ''; if (lastPress && !PHONE.matches) sh.style.transformOrigin = `${lastPress.x - (innerWidth - sh.offsetWidth) / 2}px ${lastPress.y - (innerHeight - sh.offsetHeight) / 2}px`; }
+  back.classList.remove('out'); m.to(0);
+  const f = back.querySelector('input:not([type=file]),select'); if (f) setTimeout(() => f.focus({ preventScroll: true }), 30);
+}
+function closeSheets() {
+  document.querySelectorAll('.sheet-back').forEach(s => {
+    if (s.hidden || s.classList.contains('out')) return;
+    if (s.contains(document.activeElement)) document.activeElement.blur();
+    s.classList.add('out'); sheetMove(s).to(1, { done: () => { s.hidden = true; s.classList.remove('out'); } });
+  });
+}
 let confirmFn = null;
 function askConfirm(title, body, okLabel, fn) { $('#confirm-title').textContent = title; $('#confirm-body').textContent = body; $('#confirm-ok').textContent = okLabel; confirmFn = fn; openSheet('confirm-sheet'); }
 $('#confirm-ok').addEventListener('click', () => { const f = confirmFn; confirmFn = null; closeSheets(); if (f) f(); });
@@ -2814,14 +2898,15 @@ document.addEventListener('pointerdown', e => {
   const marker = document.createElement('div'); marker.className = 'drop-marker'; marker.hidden = true;
   document.body.append(ghost, marker);
   item.classList.add('drag-src'); // stays where it is (faded) until you let go
-  sdrag = { group: hdl.dataset.drag, item, ghost, marker, dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY, drop: null };
+  sdrag = { id: item.dataset.sortItem, left: r.left, top: r.top, tx: track(), ty: track(), group: hdl.dataset.drag, item, ghost, marker, dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY, drop: null };
   document.body.classList.add('is-dragging');
   requestAnimationFrame(dragTick);
 });
 document.addEventListener('pointermove', e => {
   if (!sdrag) return;
   sdrag.x = e.clientX; sdrag.y = e.clientY;
-  sdrag.ghost.style.left = (e.clientX - sdrag.dx) + 'px'; sdrag.ghost.style.top = (e.clientY - sdrag.dy) + 'px';
+  sdrag.tx.add(e.clientX); sdrag.ty.add(e.clientY);
+  sdrag.ghost.style.translate = `${e.clientX - sdrag.dx - sdrag.left}px ${e.clientY - sdrag.dy - sdrag.top}px`;
   aim(e.clientX, e.clientY);
 });
 function dragTick() { // scroll when the pointer is near the top or bottom of the screen
@@ -2850,13 +2935,25 @@ function aim(x, y) {
 function endSort(cancel) {
   if (!sdrag) return;
   const d = sdrag; sdrag = null;
-  d.ghost.remove(); d.marker.remove(); d.item.classList.remove('drag-src'); document.body.classList.remove('is-dragging');
+  d.marker.remove(); d.item.classList.remove('drag-src'); document.body.classList.remove('is-dragging');
   const before = orderKey(d.group);
   if (!cancel && d.drop && d.drop.ref !== d.item) {
     const { list, ref, after } = d.drop;
     if (!ref) list.appendChild(d.item); else list.insertBefore(d.item, after ? ref.nextSibling : ref);
   }
   if (orderKey(d.group) !== before) sortDrop(d.group); else render();
+  settle(d, cancel);
+}
+// the lifted copy carries on at the speed you let go, sideways and up/down each on their own spring, and lands on the real card
+function settle(d, cancel) {
+  const land = document.querySelector(`[data-sort-item="${CSS.escape(d.id)}"]`), g = d.ghost;
+  if (!land || CALM.matches) { g.remove(); return; }
+  const to = land.getBoundingClientRect(), from = g.getBoundingClientRect(), x0 = from.left + from.width / 2 - to.left - to.width / 2, y0 = from.top - to.top;
+  const bx = d.x - d.dx - d.left, by = d.y - d.dy - d.top; let x = x0, y = y0, n = 2;
+  land.style.opacity = '0'; g.style.rotate = '0deg';
+  const draw = () => { g.style.translate = `${bx + x - x0}px ${by + y - y0}px`; }, done = () => { if (!--n) { g.remove(); land.style.opacity = ''; } };
+  const run = (from0, v, put) => { if (Math.abs(from0) < 1) { put(0); done(); return; } mover(p => { put(p * from0); draw(); }).to(0, { v: cancel ? 0 : Math.max(-30, Math.min(30, v / from0)), damping: .86, response: .3, done }); };
+  run(x0, d.tx.v(), v => { x = v; }); run(y0, d.ty.v(), v => { y = v; });
 }
 document.addEventListener('pointerup', () => endSort(false));
 document.addEventListener('pointercancel', () => endSort(true));
@@ -2954,6 +3051,7 @@ function showVals() {
 
 /* ---------- rail pop-ups: Coming up (bell) and Settings (gear) ---------- */
 let railPop = null;
+const popMove = mover(p => { const el = $('#rail-pop'); el.style.opacity = seen(p); el.style.transform = p && !CALM.matches ? `scale(${1 - .08 * p})` : ''; });
 // the daily jobs by the page they update; times come from jobTimes (change them at https://console.cron-job.org/jobs)
 const JOBS = () => [
   { name: 'Overview', note: 'Bank balance', times: timesText('daily') },
@@ -2983,11 +3081,13 @@ function paintPop() {
       <div class="pop-acts"><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label></div>
       ${G.account ? '<div class="pop-acts pop-out"><button class="btn danger" data-act="signout">Sign out</button></div>' : ''}`;
   }
-  p.hidden = false;
+  p.hidden = false; p.classList.remove('out');
+  { const b = $('#' + railPop + '-btn'); if (b) { const r = b.getBoundingClientRect(); p.style.transformOrigin = `-10px ${r.top + r.height / 2 - p.offsetTop}px`; } } // grows out of the button that opened it
+  popMove.to(0, { response: .28 });
   ['bell', 'gear'].forEach(k => { const b = $('#' + k + '-btn'); if (b) b.setAttribute('aria-expanded', String(railPop === k)); });
 }
 function closePop() {
-  railPop = null; const p = $('#rail-pop'); if (p) { p.hidden = true; p.innerHTML = ''; }
+  railPop = null; const p = $('#rail-pop'); if (p && !p.hidden) { p.classList.add('out'); popMove.to(1, { response: .24, done: () => { p.hidden = true; p.classList.remove('out'); p.innerHTML = ''; } }); }
   ['bell', 'gear'].forEach(k => { const b = $('#' + k + '-btn'); if (b) b.setAttribute('aria-expanded', 'false'); });
 }
 document.addEventListener('pointerdown', e => { if (railPop && !e.target.closest('#rail-pop,#bell-btn,#gear-btn')) closePop(); });
@@ -3094,7 +3194,7 @@ document.addEventListener('click', async e => {
     const pid = el.dataset.id || (mortDoc().properties[0] || {}).id; if (!pid) return;
     setColl('prop:' + pid, false); setPick('mortgage', 'prop:' + pid); render();
     const v = document.querySelector(`[data-act="prop-f"][data-id="${pid}"][data-f="value"]`);
-    if (v) { v.scrollIntoView({ behavior: 'smooth', block: 'center' }); v.focus({ preventScroll: true }); }
+    if (v) { v.scrollIntoView({ behavior: scrollHow(), block: 'center' }); v.focus({ preventScroll: true }); }
   } else if (act === 'prop-add') {
     const mo = mortDoc(); const pr = { id: uid(), name: mo.properties.length ? `Property ${mo.properties.length + 1}` : 'Home' };
     mo.properties.push(pr); S.mortgages = mo; render();
@@ -3187,7 +3287,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'sol-at') {
     S.solAt = el.dataset.v; render();
   } else if (act === 'sol-open') {
-    S.solView = el.dataset.w; S.solAt = el.dataset.v; render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+    S.solView = el.dataset.w; S.solAt = el.dataset.v; render(); window.scrollTo({ top: 0, behavior: scrollHow() });
   } else if (act === 'del-sol' || act === 'sol-del') {
     const id = act === 'sol-del' ? solCtx && solCtx.id : el.dataset.id; if (!id) return;
     if (act === 'del-sol') { const did = el.dataset.did; if (S.armedDelete !== did) { S.armedDelete = did; render(); return; } S.armedDelete = null; }
@@ -3274,7 +3374,7 @@ document.addEventListener('click', async e => {
     S.polTab = el.dataset.key; render();
   } else if (act === 'pen-edit') {
     S.penEdit = Number(el.dataset.i); render();
-    const f = $('#pen-form'); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#pen-value').focus({ preventScroll: true }); }
+    const f = $('#pen-form'); if (f) { f.scrollIntoView({ behavior: scrollHow(), block: 'center' }); $('#pen-value').focus({ preventScroll: true }); }
   } else if (act === 'pen-cancel') {
     S.penEdit = null; render();
   } else if (act === 'del-pen') {

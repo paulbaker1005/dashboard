@@ -40,6 +40,8 @@ img{max-width:100%}
   --font-display:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   --font-body:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   --r:16px; --r-btn:10px; --r-pill:8px;
+  --fill:#047857; --chrome:color-mix(in srgb,var(--bg) 76%,transparent);
+  --spring:linear(0.000,0.114,0.320,0.515,0.670,0.782,0.860,0.911,0.945,0.966,0.980,0.988,0.993,0.996,0.998,0.999,1.000); /* a spring that settles without bouncing */
 }
 /* Deep Obsidian: chosen, or Auto on a device set to dark */
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]):not([data-theme="dark"]){
@@ -50,7 +52,7 @@ img{max-width:100%}
   --good:#10B981; --good-soft:rgba(16,185,129,.14); --warn:#F59E0B; --warn-soft:rgba(245,158,11,.14); --bad:#F87171; --bad-soft:rgba(248,113,113,.14);
   --blue:#3B82F6; --blue-soft:rgba(59,130,246,.14); --amber:#F59E0B; --amber-soft:rgba(245,158,11,.14); --violet:#A78BFA; --violet-soft:rgba(167,139,250,.14);
   --c-bills:#3B82F6; --c-sav:#A78BFA; --c-spend:#F59E0B; --c-in:#10B981; --c-out:#F87171; --c-free:#334155;
-  --shadow:none; color-scheme:dark}}
+  --fill:var(--accent); --shadow:none; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0B0F17; --surface:#131926; --surface-2:#1A2234; --fg:#F8FAFC; --muted:#94A3B8; --line:rgba(255,255,255,.08); --line-strong:rgba(255,255,255,.16);
   --glass:rgba(19,25,38,.78); --scrim:rgba(2,6,14,.55);
@@ -59,7 +61,7 @@ img{max-width:100%}
   --good:#10B981; --good-soft:rgba(16,185,129,.14); --warn:#F59E0B; --warn-soft:rgba(245,158,11,.14); --bad:#F87171; --bad-soft:rgba(248,113,113,.14);
   --blue:#3B82F6; --blue-soft:rgba(59,130,246,.14); --amber:#F59E0B; --amber-soft:rgba(245,158,11,.14); --violet:#A78BFA; --violet-soft:rgba(167,139,250,.14);
   --c-bills:#3B82F6; --c-sav:#A78BFA; --c-spend:#F59E0B; --c-in:#10B981; --c-out:#F87171; --c-free:#334155;
-  --shadow:none; color-scheme:dark}
+  --fill:var(--accent); --shadow:none; color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:14px;line-height:1.45;font-variant-numeric:tabular-nums}
@@ -480,14 +482,11 @@ table.items-t td{vertical-align:top}
 .pick-s{font-size:12px}
 .pick-add{align-items:center;justify-content:center;border-style:dashed;color:var(--muted);min-height:96px;box-shadow:none;font-weight:600}
 .pick-add:hover{color:var(--fg)}
-.drawer-back{position:fixed;inset:0;z-index:15;background:var(--scrim);display:flex;justify-content:flex-end}
-.drawer-back.in{animation:drFade .22s ease-out}
-.drawer-back.in .drawer{animation:drIn .28s cubic-bezier(.2,.8,.2,1)}
-.drawer-back.out{opacity:0;transition:opacity .2s ease-in}
-.drawer-back.out .drawer{transform:translateX(100%);transition:transform .2s ease-in}
-@keyframes drIn{from{transform:translateX(100%)}to{transform:none}}
-@keyframes drFade{from{opacity:0}}
-.drawer{background:var(--bg);width:min(640px,100vw);height:100%;display:flex;flex-direction:column;box-shadow:-14px 0 44px rgba(0,0,0,.2);outline:none}
+.drawer-back{position:fixed;inset:0;z-index:15;display:flex;justify-content:flex-end}
+/* panels are moved by the springs in app.js; while one is leaving, the page behind already takes clicks */
+.scrim{position:absolute;inset:0;background:var(--scrim);pointer-events:none}
+.out{pointer-events:none}
+.drawer{position:relative;background:var(--bg);width:min(640px,100vw);height:100%;display:flex;flex-direction:column;box-shadow:-14px 0 44px rgba(0,0,0,.2);outline:none}
 .drawer-h{display:flex;align-items:center;gap:8px;min-height:52px;padding:calc(8px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line);background:var(--surface)}
 .drawer-h h2{flex:1;min-width:0;margin:0 4px;font-size:17px;font-family:var(--font-display);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .drawer-bk{display:none;align-items:center;gap:0;border:0;background:none;color:var(--accent);font:inherit;font-size:16px;font-weight:600;padding:6px 6px 6px 0;cursor:pointer}
@@ -628,8 +627,8 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 .chart .sc-hit.on{fill:var(--fg);fill-opacity:.05}
 
 /* modal */
-.sheet-back{position:fixed;inset:0;background:var(--scrim);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:var(--surface);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:20px max(20px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:14px}
+.sheet-back{position:fixed;inset:0;z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet{position:relative;background:var(--surface);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:20px max(20px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:14px}
 @media (min-width:700px){.sheet-back{align-items:center}.sheet{border-radius:18px}}
 .sheet h3{font-size:18px}
 .field{display:flex;flex-direction:column;gap:5px}
@@ -698,7 +697,7 @@ body.hide-vals :is(#main,#drawer,.sheet) :is(textarea,input:not([type=date]):not
 @media (min-width:1024px){
   :root{--rail-w:68px;--insp-w:420px}
   html.rail-open{--rail-w:220px}
-  body{padding-left:var(--rail-w);transition:padding 260ms cubic-bezier(.22,1,.36,1)}
+  body{padding-left:var(--rail-w);transition:padding 400ms var(--spring)}
   body.drawer-open{padding-right:var(--insp-w);overflow:visible}
   .wrap{max-width:1240px;padding-left:32px;padding-right:32px}
   main{padding-block:28px 24px}
@@ -706,13 +705,13 @@ body.hide-vals :is(#main,#drawer,.sheet) :is(textarea,input:not([type=date]):not
   .top:has(.hdr-due[hidden]){display:none}
   .top .wrap{padding-block:10px}
 
-  .rail{display:flex;flex-direction:column;gap:4px;position:fixed;z-index:12;left:0;top:0;bottom:0;width:var(--rail-w);padding:14px;background:var(--glass);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-right:1px solid var(--line);transition:width 260ms cubic-bezier(.22,1,.36,1)}
+  .rail{display:flex;flex-direction:column;gap:4px;position:fixed;z-index:12;left:0;top:0;bottom:0;width:var(--rail-w);padding:14px;background:var(--glass);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-right:1px solid var(--line);transition:width 400ms var(--spring)}
   .rail-lab,.tabs a span,.rail .theme-btn span{opacity:0;transition:opacity .16s}
   html.rail-open .rail :is(.rail-lab,.tabs a span,.theme-btn span){opacity:1;transition-delay:.08s}
   .rail-lab{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
   .rail-toggle{position:absolute;top:22px;right:-12px;width:24px;height:24px;padding:0;border-radius:50%;border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);display:grid;place-items:center;box-shadow:var(--shadow);z-index:1}
   .rail-toggle:hover{color:var(--fg)}
-  .rail-toggle svg{transition:transform 260ms cubic-bezier(.22,1,.36,1)}
+  .rail-toggle svg{transition:transform 400ms var(--spring)}
   html.rail-open .rail-toggle svg{transform:rotate(180deg)}
   .tabs{display:flex;flex-direction:column;gap:4px;margin-top:40px;position:relative}
   .tabs a,.rail-btn{display:flex;align-items:center;gap:12px;height:40px;padding:0 10px;border:0;border-radius:12px;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:500;text-decoration:none;white-space:nowrap;overflow:hidden;position:relative;width:100%;text-align:left;cursor:pointer}
@@ -720,25 +719,23 @@ body.hide-vals :is(#main,#drawer,.sheet) :is(textarea,input:not([type=date]):not
   .tabs a:hover,.rail-btn:hover,.rail-btn[aria-expanded=true]{background:var(--surface-2);color:var(--fg)}
   .tabs a[aria-current=page]{color:var(--fg);background:radial-gradient(70px 40px at 20px 50%,color-mix(in srgb,var(--tab-c) 24%,transparent),transparent),var(--surface);box-shadow:inset 0 0 0 1px var(--line-strong),0 1px 2px rgba(15,23,42,.06)}
   .tabs a[aria-current=page] svg{color:var(--tab-c);filter:drop-shadow(0 0 6px color-mix(in srgb,var(--tab-c) 45%,transparent))}
-  .rail-ind{position:absolute;top:0;right:-14px;width:3px;height:20px;border-radius:3px 0 0 3px;background:var(--ind-c,var(--accent));box-shadow:0 0 10px var(--ind-c,var(--accent));transition:transform 300ms cubic-bezier(.34,1.56,.64,1),background .3s;pointer-events:none}
+  .rail-ind{position:absolute;top:0;right:-14px;width:3px;height:20px;border-radius:3px 0 0 3px;background:var(--ind-c,var(--accent));box-shadow:0 0 10px var(--ind-c,var(--accent));transition:transform 420ms var(--spring),background .3s;pointer-events:none}
   .rail-foot{margin-top:auto;display:flex;flex-direction:column;gap:4px}
   .rail .theme-btn{margin:0;border:0;border-radius:12px;padding:0 10px;font-size:14px;gap:12px}
   .bell-n{position:absolute;top:5px;left:22px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--bad);color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center}
-  .rail-pop{display:block;position:fixed;z-index:13;left:calc(var(--rail-w) + 10px);bottom:14px;width:340px;max-height:min(70vh,560px);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 60px rgba(15,23,42,.18);padding:14px;transition:left 260ms cubic-bezier(.22,1,.36,1)}
+  .rail-pop{display:block;position:fixed;z-index:13;left:calc(var(--rail-w) + 10px);bottom:14px;width:340px;max-height:min(70vh,560px);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 60px rgba(15,23,42,.18);padding:14px;transition:left 400ms var(--spring)}
   .rail-pop[hidden]{display:none}
 
   /* the details panel docks flush right instead of floating over the page */
   .drawer-back{left:auto;width:var(--insp-w);background:transparent;z-index:11}
-  .drawer-back.in{animation:none}
-  .drawer-back.in .drawer{animation:drIn .26s cubic-bezier(.22,1,.36,1)}
-  .drawer-back.out{opacity:1}
+  body:not(.insp-wide) .drawer-back .scrim{display:none}
   .drawer{width:100%;box-shadow:none;border-left:1px solid var(--line);background:var(--surface)}
   .drawer-h{padding-top:10px;min-height:60px}
   .drawer-wide{display:inline-grid}
   .drawer-b{padding:18px 20px 24px}
   /* ↗ opens the same details as a larger window over the page */
-  body.insp-wide .drawer-back{left:0;width:auto;background:var(--scrim);display:grid;place-items:center}
-  body.insp-wide .drawer-back .drawer{animation:none;width:min(1000px,calc(100vw - 96px));height:min(90vh,1100px);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.3)}
+  body.insp-wide .drawer-back{left:0;width:auto;display:grid;place-items:center}
+  body.insp-wide .drawer-back .drawer{width:min(1000px,calc(100vw - 96px));height:min(90vh,1100px);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.3)}
   body.insp-wide .drawer-b .mort-out{grid-template-columns:repeat(2,minmax(0,1fr))}
   /* the docked panel is narrow: side-by-side boxes stack (↗ shows them side by side again) */
   body:not(.insp-wide) .drawer-b :is(.mort-grid,.loan .mort-grid,.ins-grid,.cars,.prop-grid,.pcards,.car-dates){grid-template-columns:minmax(0,1fr)}
@@ -780,11 +777,11 @@ body.hide-vals :is(#main,#drawer,.sheet) :is(textarea,input:not([type=date]):not
   .bn-track a{flex:0 0 clamp(62px,calc((100vw - 4px) / 5.5),104px);scroll-snap-align:center;display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 0 9px;color:var(--muted);text-decoration:none;font-size:11px;font-weight:500;position:relative;z-index:1}
   .bn-track a:first-of-type{margin-left:auto} .bn-track a:last-of-type{margin-right:auto}
   .bn-track a svg{width:22px;height:22px}
-  .bn-track a svg,.bn-track a span{opacity:.55;transition:opacity .25s,color .25s,transform .3s cubic-bezier(.34,1.56,.64,1)}
+  .bn-track a svg,.bn-track a span{opacity:.55;transition:opacity .25s,color .25s,transform .42s var(--spring)}
   .bn-track a[aria-current=page]{color:var(--fg)}
   .bn-track a[aria-current=page] :is(svg,span){opacity:1}
   .bn-track a[aria-current=page] svg{color:var(--tab-c);transform:translateY(-3px);filter:drop-shadow(0 0 8px color-mix(in srgb,var(--tab-c) 55%,transparent))}
-  .bn-notch{position:absolute;top:0;left:0;width:96px;height:100%;pointer-events:none;transform:translateX(var(--nx,-200px));transition:transform 300ms cubic-bezier(.34,1.56,.64,1)}
+  .bn-notch{position:absolute;top:0;left:0;width:96px;height:100%;pointer-events:none;transform:translateX(var(--nx,-200px));transition:transform 420ms var(--spring)}
   .bn-notch.still{transition:none}
   .bn-notch svg{position:absolute;left:0;top:0;width:96px;height:19px;overflow:visible}
   .bn-bump{fill:var(--surface);fill-opacity:.94}
@@ -797,7 +794,81 @@ body.hide-vals :is(#main,#drawer,.sheet) :is(textarea,input:not([type=date]):not
   main.wrap{padding-bottom:12px}
 }
 @media (max-width:420px){.row2{grid-template-columns:1fr}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ===================== touch, type and materials ===================== */
+button,a,label,input,select,summary{touch-action:manipulation}
+button,a{-webkit-tap-highlight-color:transparent}
+/* pressed: answers the moment a finger or mouse goes down, and eases back on release */
+:is(.btn,.tile-btn,.tick,.icon-btn,.chip-btn,.chip.act,.cyc-btn,.theme-btn,.sf,.file-add,.due-pill,.rail-btn,.rail-toggle,.alert-card,.seg button,.seg-tabs button){transition:transform .3s var(--spring),background-color .15s,border-color .15s,color .15s,opacity .15s}
+:is(.btn,.tile-btn,.tick,.icon-btn,.chip-btn,.chip.act,.cyc-btn,.theme-btn,.sf,.file-add,.rail-btn,.rail-toggle,.alert-card,.seg button,.seg-tabs button):active:not(:disabled){transform:scale(.95);transition-duration:.08s}
+.ins-card{transition:transform .35s var(--spring),border-color .15s}
+.ins-card:is(button):active,.ins-card:has(>.pick-main:active){transform:scale(.985);transition-duration:.1s}
+/* small controls keep their look but take a fingertip */
+.bill .tick,.tile-btn{position:relative}
+.bill .tick::after,.tile-btn::after{content:"";position:absolute;inset:-5px -9px}
+.tick svg{transform:scale(.5);transition:transform .3s var(--spring),opacity .12s}
+.tick.on svg{transform:none}
+
+/* type: letters sit closer as they get bigger and a touch wider when small; weight, not capitals, marks a label */
+.kpi .val,.ms-big,.pick-big{letter-spacing:-.024em;line-height:1.15}
+.gtile .val,.gate h2,.monthbar h2,.title-edit input{letter-spacing:-.02em}
+h3,.drawer-h h2{letter-spacing:-.012em}
+.chip,.kpi .sub,.bn-track a,.note-s{letter-spacing:.005em}
+:is(.group .group-h,.due-lab,.pl-floor figcaption,th,.sec-h,.ic-h,.date-f span,.hist-h,.pop-sec,.alert-card small){text-transform:none;letter-spacing:.002em;font-size:12px;font-weight:600}
+.group .group-h{font-size:13px}
+.sec-h{font-size:13px;color:var(--fg);flex-wrap:wrap}
+
+/* filled green is a shade deeper in light mode, so white text on it is easy to read */
+.btn.primary,.kpi.hero{background:var(--fill);border-color:var(--fill)}
+.kpi.hero .lab,.kpi.hero .sub{opacity:.92}
+
+/* glass: the page scrolls under the header and fades out, instead of meeting a line */
+body::before{background:var(--bg)}
+.top{background:var(--chrome);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border-bottom:0}
+.top::after{content:"";position:absolute;left:0;right:0;top:100%;height:14px;background:linear-gradient(var(--chrome),transparent);pointer-events:none}
+.kpis.sticky{background:transparent}
+.kpis.sticky.stuck{box-shadow:none}
+.kpis.sticky.stuck::before{content:"";position:absolute;z-index:-1;inset:0 -16px -16px;background:var(--chrome);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);-webkit-mask-image:linear-gradient(#000 calc(100% - 18px),transparent);mask-image:linear-gradient(#000 calc(100% - 18px),transparent);pointer-events:none}
+.rail,.bottombar::before{-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%)}
+
+/* payment groups are one soft layer inside the card, not a box inside a box */
+.group{border:0;background:var(--surface-2);border-radius:12px}
+.group .tick:not(.on){background:var(--surface);border-color:var(--line-strong)}
+.group .chip:not(.good,.warn,.bad,.auto){background:var(--surface)}
+.group-items .bill:last-child{border-bottom:0}
+
+/* bigger floating surfaces read as thicker */
+.sheet{box-shadow:0 24px 70px rgba(2,6,14,.28)}
+.rail-pop{box-shadow:0 0 0 .5px var(--line-strong),0 24px 60px rgba(2,6,14,.22)}
+.toast{border-radius:999px;padding:11px 18px;font-weight:500;box-shadow:0 10px 30px rgba(2,6,14,.22)}
+.grab{display:none}
+@media (max-width:699px){
+  .sheet{box-shadow:0 50vh 0 50vh var(--surface);clip-path:inset(0 0 -50vh 0 round 22px 22px 0 0);border-radius:22px 22px 0 0;padding-top:0}
+  .grab{display:grid;place-items:center;flex:none;height:26px;margin-bottom:-12px;cursor:grab}
+  .grab::before{content:"";width:36px;height:5px;border-radius:3px;background:var(--line-strong)}
+  .grab,.sheet>h3{touch-action:none;-webkit-user-select:none;user-select:none}
+  .toast{border-radius:18px}
+  body:has(.sheet-back:not([hidden])) .toast{bottom:auto;top:calc(16px + env(safe-area-inset-top,0px))}
+  /* the pinned strip: label and figure only, so nothing collides */
+  .kpis.sticky.stuck .kpi-b{display:none}
+  .kpis.sticky.stuck .kpi .lab{padding-right:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:2.4em}
+  .kpis.sticky.stuck .kpi .val{font-size:clamp(12.5px,3.6vw,15px)}
+  /* a late payment's note goes under its name instead of pushing the name out */
+  .bill .name:has(small.late,small.bank){flex-wrap:wrap;row-gap:0}
+  .bill .name:has(small.late,small.bank) span{flex:1 0 100%}
+  .bill .name small:is(.late,.bank){flex:1 1 100%;min-width:0;line-height:1.3}
+  .drawer-h .drawer-x{display:none}
+}
+@media (min-width:1024px){.kpis.sticky.stuck::before{left:-32px;right:-32px}}
+@media (max-width:1023px){
+  .kpi.hero .tile-btn{position:relative;top:auto;right:auto;margin-top:6px;padding:4px 12px;font-size:12px}
+  .bn-track a svg,.bn-track a span{opacity:.82}
+}
+
+/* the device's own accessibility settings */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-property:opacity,color,background-color!important}:is(button,a,.ins-card):active{transform:none!important}}
+@media (prefers-reduced-transparency:reduce){:root{--glass:var(--surface)!important;--chrome:var(--bg)!important}.top,.rail,.bottombar::before,.kpis.sticky.stuck::before{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
+@media (prefers-contrast:more){:root{--glass:var(--surface)!important;--chrome:var(--bg)!important;--muted:color-mix(in srgb,var(--fg) 82%,var(--bg))!important;--line:color-mix(in srgb,var(--fg) 45%,var(--bg))!important;--line-strong:color-mix(in srgb,var(--fg) 65%,var(--bg))!important}.bn-track a svg,.bn-track a span{opacity:1}}
 </style>
 <script src="theme.js?v=2026-12-13c"></script>
 
@@ -1099,6 +1170,6 @@ body.hide-vals :is(#main,#drawer,.sheet) :is(textarea,input:not([type=date]):not
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-16f"></script>
+<script src="app.js?v=2026-12-16g"></script>
 </body>
 </html>
