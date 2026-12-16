@@ -211,7 +211,8 @@ function parseFeed(text) {
 }
 // When the morning and evening jobs run. DEF_TIMES is the fallback; S.sched (schedule-status.json, written by the morning job
 // from cron-job.org) holds the real times once it exists. Each entry: first = the first try, retries = the later tries.
-const DEF_TIMES = { daily: { first: ['06:45'], retries: ['07:15', '07:45', '08:15', '08:45'] }, ev: { first: ['19:00'], retries: [] } };
+const DEF_TIMES = { daily: { first: ['06:45'], retries: ['07:15', '07:45', '08:15', '08:45'] }, ev: { first: ['19:00'], retries: [] }, alerts: { first: ['09:00'], retries: [] } };
+const hasAlertsJob = () => !!(S.sched && Array.isArray(S.sched.jobs) && S.sched.jobs.some(j => j && j.workflow === 'alerts')); // the 09:00 phone-alert job (alerts.yml) exists in cron-job.org
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 function jobTimes(w) {
   const out = { first: DEF_TIMES[w].first, retries: DEF_TIMES[w].retries }, jobs = S.sched && Array.isArray(S.sched.jobs) ? S.sched.jobs : [];
@@ -222,10 +223,10 @@ function jobTimes(w) {
 }
 const schedNote = () => S.sched && S.sched.updatedAt && !isNaN(Date.parse(S.sched.updatedAt)) ? `Times read from cron-job.org on ${esc(fmtDate(S.sched.updatedAt.slice(0, 10)))}.` : 'Times shown are the usual ones: the real times are read from cron-job.org after the next morning run.';
 // Changing the times: Settings saves schedule-wanted.json; the morning run checks it against the same limits (cron.py) and sets cron-job.org.
-const SCHED_LIM = { morning: ['06:00', '10:00'], retryLatest: '11:00', gap: 15, maxRetries: 6, evening: ['15:00', '23:00'] };
+const SCHED_LIM = { morning: ['06:00', '10:00'], retryLatest: '11:00', gap: 15, maxRetries: 6, evening: ['15:00', '23:00'], alerts: ['07:00', '21:00'] };
 const tmins = t => +t.slice(0, 2) * 60 + +t.slice(3), tfmt = m => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
 const normTime = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '').trim()); const x = m ? pad(+m[1]) + ':' + m[2] : ''; return TIME_RE.test(x) ? x : null; };
-function checkWanted(first, retriesText, ev) {
+function checkWanted(first, retriesText, ev, alerts) {
   const f = normTime(first), e = normTime(ev), rt = String(retriesText || '').split(/[\s,;]+/).filter(Boolean).map(normTime), L = SCHED_LIM;
   if (!f || f < L.morning[0] || f > L.morning[1]) return { error: `The morning first try must be between ${L.morning[0]} and ${L.morning[1]}.` };
   if (!rt.length || rt.length > L.maxRetries || rt.includes(null) || new Set(rt).size !== rt.length) return { error: `Give 1 to ${L.maxRetries} different retry times, like 07:15, 07:45.` };
@@ -233,7 +234,13 @@ function checkWanted(first, retriesText, ev) {
   if (rt[0] < tfmt(tmins(f) + L.gap) || rt[rt.length - 1] > L.retryLatest) return { error: `Retries must start at least ${L.gap} minutes after the first try and be no later than ${L.retryLatest}.` };
   if (new Set(rt.map(t => t.slice(0, 2))).size * new Set(rt.map(t => t.slice(3))).size !== rt.length) return { error: "Those retry times can't be set as one schedule. They need to form a grid, like 07:15, 07:45, 08:15, 08:45 (or just 07:30, 08:00, 08:30)." };
   if (!e || e < L.evening[0] || e > L.evening[1]) return { error: `The car battery check must be between ${L.evening[0]} and ${L.evening[1]}.` };
-  return { value: { updatedAt: new Date().toISOString(), daily: { first: f, retries: rt }, ev: { first: e } } };
+  const value = { updatedAt: new Date().toISOString(), daily: { first: f, retries: rt }, ev: { first: e } };
+  if (alerts !== undefined) { // only when the phone-alert job exists
+    const a = normTime(alerts);
+    if (!a || a < L.alerts[0] || a > L.alerts[1]) return { error: `The phone alerts time must be between ${L.alerts[0]} and ${L.alerts[1]}.` };
+    value.alerts = { first: a };
+  }
+  return { value };
 }
 async function putSibling(name, text) { // saves a file beside the data file, in the Dashboard folder
   const p = G.parent; if (!p || !p.driveId || !p.id) throw { code: 'noparent' };
@@ -252,20 +259,21 @@ async function saveDueList() {
     await putSibling('due-list.json', JSON.stringify({ updatedAt: new Date().toISOString(), items }, null, 1)); G.dueSaved = key;
   } catch {}
 }
-const wantKey = w => w && w.daily && w.ev && Array.isArray(w.daily.retries) ? [w.daily.first, w.daily.retries.join(','), w.ev.first].join('|') : '';
-const actualKey = () => { const d = jobTimes('daily'); return [d.first[0], d.retries.join(','), jobTimes('ev').first[0]].join('|'); };
+const wantKey = w => w && w.daily && w.ev && Array.isArray(w.daily.retries) ? [w.daily.first, w.daily.retries.join(','), w.ev.first, (w.alerts && w.alerts.first) || (hasAlertsJob() ? jobTimes('alerts').first[0] : '')].join('|') : ''; // a saved file with no alerts time means: unchanged
+const actualKey = () => { const d = jobTimes('daily'); return [d.first[0], d.retries.join(','), jobTimes('ev').first[0], hasAlertsJob() ? jobTimes('alerts').first[0] : ''].join('|'); };
 function schedEditor() {
   if (S.mode !== 'graph' || G.viewer) return ''; // needs the OneDrive connection; not for someone the file was only shared with
   const pend = wantKey(S.schedWant) && wantKey(S.schedWant) !== actualKey(), w = S.schedWant && wantKey(S.schedWant) ? S.schedWant : null;
   const rej = pend && S.sched && Array.isArray(S.sched.rejected) ? S.sched.rejected.filter(x => typeof x === 'string').slice(0, 4) : [];
-  const note = pend ? `<div class="sched-pend">Change waiting: first try ${esc(w.daily.first)}, retries ${esc(w.daily.retries.join(', '))}, cars ${esc(w.ev.first)}. It is applied by the next morning run.${rej.length ? ` <b>Not applied last time:</b> ${rej.map(esc).join(' ')}` : ''}</div>` : '';
+  const note = pend ? `<div class="sched-pend">Change waiting: first try ${esc(w.daily.first)}, retries ${esc(w.daily.retries.join(', '))}, cars ${esc(w.ev.first)}${w.alerts ? `, phone alerts ${esc(w.alerts.first)}` : ''}. It is applied by the next morning run.${rej.length ? ` <b>Not applied last time:</b> ${rej.map(esc).join(' ')}` : ''}</div>` : '';
   if (!S.schedEdit) return note + '<div class="pop-acts pop-keep"><button type="button" class="btn" data-act="sched-edit">Change times</button></div>';
-  const d = jobTimes('daily'), first = w ? w.daily.first : d.first[0], rt = w ? w.daily.retries : d.retries, ev = w ? w.ev.first : jobTimes('ev').first[0], L = SCHED_LIM;
+  const d = jobTimes('daily'), first = w ? w.daily.first : d.first[0], rt = w ? w.daily.retries : d.retries, ev = w ? w.ev.first : jobTimes('ev').first[0], al = w && w.alerts ? w.alerts.first : jobTimes('alerts').first[0], L = SCHED_LIM;
   return note + `<div class="pop-keep sched-ed">
     <div class="field"><label for="sch-first">Morning first try</label><input id="sch-first" type="time" value="${esc(first)}"></div>
     <div class="field"><label for="sch-retries">Morning retries (1 to ${L.maxRetries}, separated by commas)</label><input id="sch-retries" type="text" inputmode="numeric" autocomplete="off" value="${esc(rt.join(', '))}"></div>
     <div class="field"><label for="sch-ev">Car batteries</label><input id="sch-ev" type="time" value="${esc(ev)}"></div>
-    <small>UK time. First try ${L.morning[0]}–${L.morning[1]}; retries at least ${L.gap} min later and by ${L.retryLatest}; cars ${L.evening[0]}–${L.evening[1]}. Retries must form a grid, like 07:15, 07:45, 08:15, 08:45. Changes start after the next morning run.</small>
+    ${hasAlertsJob() ? `<div class="field"><label for="sch-alerts">Phone alerts (due dates and bank connection)</label><input id="sch-alerts" type="time" value="${esc(al)}"></div>` : ''}
+    <small>UK time. First try ${L.morning[0]}–${L.morning[1]}; retries at least ${L.gap} min later and by ${L.retryLatest}; cars ${L.evening[0]}–${L.evening[1]}${hasAlertsJob() ? `; phone alerts ${L.alerts[0]}–${L.alerts[1]}` : ''}. Retries must form a grid, like 07:15, 07:45, 08:15, 08:45. Changes start after the next morning run.</small>
     <p class="sched-err" id="sch-err" role="alert" hidden></p>
     <div class="sched-btns"><button type="button" class="btn primary" data-act="sched-save">Save</button><button type="button" class="btn" data-act="sched-cancel">Cancel</button><button type="button" class="btn" data-act="sched-reset">Usual times</button></div>
   </div>`;
@@ -2950,7 +2958,8 @@ let railPop = null;
 const JOBS = () => [
   { name: 'Overview', note: 'Bank balance', times: timesText('daily') },
   { name: 'Solar', note: 'Yesterday\'s figures from the battery system', times: timesText('daily') },
-  { name: 'Cover', note: 'Car battery % and the phone alert', times: timesText('ev') }
+  { name: 'Cover', note: 'Car battery % and the phone alert', times: timesText('ev') },
+  ...(hasAlertsJob() ? [{ name: 'Phone alerts', note: 'Coming-up dates and the bank connection', times: timesText('alerts') }] : [])
 ];
 function paintPop() {
   const p = $('#rail-pop'); if (!p) return;
@@ -3010,9 +3019,9 @@ document.addEventListener('click', async e => {
   } else if (act === 'sched-edit' || act === 'sched-cancel') {
     S.schedEdit = act === 'sched-edit'; paintPop();
   } else if (act === 'sched-reset') {
-    $('#sch-first').value = DEF_TIMES.daily.first[0]; $('#sch-retries').value = DEF_TIMES.daily.retries.join(', '); $('#sch-ev').value = DEF_TIMES.ev.first[0];
+    $('#sch-first').value = DEF_TIMES.daily.first[0]; $('#sch-retries').value = DEF_TIMES.daily.retries.join(', '); $('#sch-ev').value = DEF_TIMES.ev.first[0]; if ($('#sch-alerts')) $('#sch-alerts').value = DEF_TIMES.alerts.first[0];
   } else if (act === 'sched-save') {
-    const r = checkWanted($('#sch-first').value, $('#sch-retries').value, $('#sch-ev').value), er = $('#sch-err');
+    const al = $('#sch-alerts'), r = checkWanted($('#sch-first').value, $('#sch-retries').value, $('#sch-ev').value, al ? al.value : undefined), er = $('#sch-err');
     if (r.error) { er.textContent = r.error; er.hidden = false; return; }
     er.hidden = true; el.disabled = true;
     try { await putSibling('schedule-wanted.json', JSON.stringify(r.value, null, 1)); S.schedWant = r.value; S.schedEdit = false; paintPop(); toast('Saved. The next morning run applies it, and the list updates after that.'); }
