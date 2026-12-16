@@ -115,6 +115,7 @@ async function flush() {
     if (!r.ok) throw { code: 'http', status: r.status };
     const j = await r.json(); G.etag = j.eTag || j['@odata.etag'] || null;
     setSync('Saved to OneDrive');
+    saveDueList(); // keep the phone-alert list in step with what you just changed
   })();
   return G.saving.catch(e => {
     if (e && e.code !== 'conflict') { setSync('Not saved'); toast('Couldn\'t save to OneDrive. Your change is kept on this device; it will save with your next change once you\'re online.', true); }
@@ -149,17 +150,19 @@ async function loadFeed(parent) {
     const p = parent || {}; if (!p.driveId || !p.id) return;
     G.parent = p; // the Dashboard folder, for saving the job times you ask for
     const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`).then(r => r.ok ? r.text() : null, () => null);
-    const [bal, tx, st, sd, ss, ev, sch, want] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json'), get('schedule-wanted.json')]);
+    const [bal, tx, st, sd, ss, ev, sch, want, dl] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json'), get('schedule-wanted.json'), get('due-list.json')]);
     const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
     S.ev = json(ev) || S.ev; // both cars' battery, from the balance-feed EV job at 7pm
     S.solarFeed = json(sd) || S.solarFeed; // from the balance-feed GitHub job, once a day
     S.solarStatus = json(ss) || S.solarStatus;
     S.sched = json(sch) || S.sched; // the real job times, read back from cron-job.org by the morning job
     S.schedWant = json(want) || S.schedWant; // the times you asked for in Settings, applied by the next morning run
+    const dlj = json(dl); if (dlj && Array.isArray(dlj.items)) G.dueSaved = JSON.stringify(dlj.items);
     if (bal) S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
     if (tx) S.txns = parseTxns(tx);
     S.feedStatus = json(st) || S.feedStatus; // what the feed service said about the bank connection on the last run
     if (S.feed || S.txns || S.feedStatus || S.solarFeed || S.solarStatus || S.sched) render();
+    saveDueList();
   } catch {}
 }
 // transactions.csv from the cloud job: id,date,amount,payee,description,reference,account (amount: + in, − out)
@@ -236,6 +239,18 @@ async function putSibling(name, text) { // saves a file beside the data file, in
   const p = G.parent; if (!p || !p.driveId || !p.id) throw { code: 'noparent' };
   const r = await gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
   if (!r.ok) throw { code: 'http', status: r.status };
+}
+// The phone alerts (morning job, due_alerts.py) read due-list.json: label, date and lead time of the reminders worth an alert.
+// Left out on purpose: NHBC warranty, EPC, appliance warranties and house maintenance jobs. Dates only; no amounts or numbers.
+const ALERT_RIDS = /^(pol:|veh:|mort:|energy:|id:|sav:|note:|home:boiler$)/;
+async function saveDueList() {
+  if (S.mode !== 'graph' || G.viewer || !G.parent || !S.loadedFin) return;
+  try { // never let this get in the way of saving your data
+    const hid = (S.layout && S.layout.dueHide) || {};
+    const items = renewals().filter(r => ALERT_RIDS.test(r.rid)).map(r => ({ rid: r.rid, label: r.label, date: r.date, lead: r.lead, hidden: hid[r.rid] === r.date })).sort((a, b) => a.rid.localeCompare(b.rid));
+    const key = JSON.stringify(items); if (key === G.dueSaved) return;
+    await putSibling('due-list.json', JSON.stringify({ updatedAt: new Date().toISOString(), items }, null, 1)); G.dueSaved = key;
+  } catch {}
 }
 const wantKey = w => w && w.daily && w.ev && Array.isArray(w.daily.retries) ? [w.daily.first, w.daily.retries.join(','), w.ev.first].join('|') : '';
 const actualKey = () => { const d = jobTimes('daily'); return [d.first[0], d.retries.join(','), jobTimes('ev').first[0]].join('|'); };
@@ -620,7 +635,7 @@ function renewals() {
   }
   const morts = (S.mortgages && S.mortgages.items) || [];
   for (const m of morts) if (m.rateExpiry && daysUntil(m.rateExpiry) >= -30)
-    out.push({ rid: 'mort:' + m.id, label: morts.length > 1 ? `Rate ends · ${m.name || 'Mortgage'}` : 'Mortgage rate ends', detail: m.rateName || 'Mortgage rate', date: m.rateExpiry, days: daysUntil(m.rateExpiry), kind: 'mortgage' });
+    out.push({ rid: 'mort:' + m.id, label: morts.length > 1 ? `Rate ends · ${m.name || 'Mortgage'}` : 'Mortgage rate ends', detail: m.rateName || 'Mortgage rate', date: m.rateExpiry, days: daysUntil(m.rateExpiry), kind: 'mortgage', lead: 100 });
   for (const n of hm.notes || []) if (n.expiry && daysUntil(n.expiry) >= -30)
     out.push({ rid: 'note:' + n.id, label: n.group === 'subs' ? `${n.name || 'Subscription'} renews` : n.name || 'Other', detail: (n.group === 'subs' ? [subCost(n), n.account] : [n.company, n.account]).filter(Boolean).join(' · ') || 'Expires', date: n.expiry, days: daysUntil(n.expiry), kind: 'note', noteId: n.id });
   for (const a of (S.savings && S.savings.accounts) || []) if (a.matures && daysUntil(a.matures) >= -30)
@@ -638,7 +653,7 @@ function renewals() {
   const hsx = (hm.house) || {}, hf = hsx.facts || {}, nhb = nhbcEnd(hf);
   if (nhb && daysUntil(nhb) >= -30) out.push({ rid: 'house:nhbc', label: 'NHBC warranty ends', detail: hf.name || 'The house', date: nhb, days: daysUntil(nhb), kind: 'nhbc' });
   for (const j of hsx.jobs || []) { const nx = jobNext(j); if (nx && daysUntil(nx) >= -60) out.push({ rid: 'house:job:' + j.id, label: j.what || 'House job', detail: j.who || 'Maintenance', date: nx, days: daysUntil(nx), kind: 'house' }); }
-  out.forEach(r => { r.lead = DUE_LEAD[r.kind] || DUE_LEAD.other; });
+  out.forEach(r => { if (r.lead == null) r.lead = DUE_LEAD[r.kind] || DUE_LEAD.other; }); // a mortgage rate ending shows 100 days ahead
   return out.sort((a, b) => a.days - b.days);
 }
 // how many days before its date a reminder starts showing (Due pills, the bell and the panel's alert)
