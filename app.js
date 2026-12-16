@@ -148,15 +148,16 @@ async function loadFeed(parent) {
   try {
     const p = parent || {}; if (!p.driveId || !p.id) return;
     const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`).then(r => r.ok ? r.text() : null, () => null);
-    const [bal, tx, st, sd, ss, ev] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json')]);
+    const [bal, tx, st, sd, ss, ev, sch] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json')]);
     const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
     S.ev = json(ev) || S.ev; // both cars' battery, from the balance-feed EV job at 7pm
     S.solarFeed = json(sd) || S.solarFeed; // from the balance-feed GitHub job, once a day
     S.solarStatus = json(ss) || S.solarStatus;
+    S.sched = json(sch) || S.sched; // the real job times, read back from cron-job.org by the morning job
     if (bal) S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
     if (tx) S.txns = parseTxns(tx);
     S.feedStatus = json(st) || S.feedStatus; // what the feed service said about the bank connection on the last run
-    if (S.feed || S.txns || S.feedStatus || S.solarFeed || S.solarStatus) render();
+    if (S.feed || S.txns || S.feedStatus || S.solarFeed || S.solarStatus || S.sched) render();
   } catch {}
 }
 // transactions.csv from the cloud job: id,date,amount,payee,description,reference,account (amount: + in, − out)
@@ -203,6 +204,20 @@ function parseFeed(text) {
   let k = rows.length - 1; while (k > 0 && Math.abs(rows[k - 1].v - last.v) < 0.005) k--;
   return { rows, last, name: last.name, ageH: (Date.now() - last.t) / 3.6e6, sameDays: Math.floor((last.t - rows[k].t) / 864e5), sameSince: rows[k].t };
 }
+// When the morning and evening jobs run. DEF_TIMES is the fallback; S.sched (schedule-status.json, written by the morning job
+// from cron-job.org) holds the real times once it exists. Each entry: first = the first try, retries = the later tries.
+const DEF_TIMES = { daily: { first: ['06:45'], retries: ['07:15', '07:45', '08:15', '08:45'] }, ev: { first: ['19:00'], retries: [] } };
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function jobTimes(w) {
+  const out = { first: DEF_TIMES[w].first, retries: DEF_TIMES[w].retries }, jobs = S.sched && Array.isArray(S.sched.jobs) ? S.sched.jobs : [];
+  const pick = r => jobs.filter(j => j && j.workflow === w && !!j.retries === r).flatMap(j => Array.isArray(j.times) ? j.times.filter(t => TIME_RE.test(t)) : []).sort();
+  const first = pick(false), retries = pick(true);
+  if (first.length) { out.first = first; out.retries = retries; } // a retries-only file would be nonsense: keep the defaults
+  return out;
+}
+const schedNote = () => S.sched && S.sched.updatedAt && !isNaN(Date.parse(S.sched.updatedAt)) ? `Times read from cron-job.org on ${esc(fmtDate(S.sched.updatedAt.slice(0, 10)))}.` : 'Times shown are the usual ones: the real times are read from cron-job.org after the next morning run.';
+const lastTry = () => { const t = jobTimes('daily'), all = [...t.first, ...t.retries].sort(), text = all[all.length - 1]; return { text, min: +text.slice(0, 2) * 60 + +text.slice(3) }; };
+const timesText = w => { const t = jobTimes(w); return t.first.join(', ') + (t.retries.length ? `, retries to ${t.retries[t.retries.length - 1]}` : ''); };
 // Warnings about the feed. A balance that stays the same is normal, so it isn't checked.
 // What counts is when the feed service last got data from the bank (it changes daily while the connection works).
 function feedWarn() {
@@ -221,11 +236,11 @@ function feedWarn() {
   const ranH = st && st.ranAt ? (Date.now() - Date.parse(st.ranAt)) / 3.6e6 : f ? f.ageH : null;
   if (ranH != null && ranH > 36)
     return { short: 'Feed not updated', long: `The daily balance-feed job hasn't run since ${fmtDate(isoOf(new Date(Date.now() - ranH * 3.6e6)))}. Check it on GitHub (balance-feed → Actions); GitHub emails you when it fails.` };
-  // the job tries at 06:45, then 07:15, 07:45, 08:15 and 08:45 until it works, and only saves a balance once the feed service's refresh has finished that day
+  // the job tries at the first time, then at each retry (see jobTimes) until it works, and only saves a balance once the feed service's refresh has finished that day
   const okDay = st && /^\d{4}-\d{2}-\d{2}/.test(st.lastSuccess || '') ? st.lastSuccess.slice(0, 10) : null;
-  const nowD = new Date();
-  if (okDay && okDay < todayISO() && nowD.getHours() * 60 + nowD.getMinutes() >= 8 * 60 + 50)
-    return { short: 'Not updated today', long: `${Z} hadn’t finished getting today’s figures from ${B} by the last try at 08:45, so this is the balance from ${fmtDate(okDay)}. Use Update to enter today’s balance by hand, or run the feed again later on GitHub (balance-feed → Actions → Run workflow).` };
+  const nowD = new Date(), lt = lastTry();
+  if (okDay && okDay < todayISO() && nowD.getHours() * 60 + nowD.getMinutes() >= lt.min + 5)
+    return { short: 'Not updated today', long: `${Z} hadn’t finished getting today’s figures from ${B} by the last try at ${lt.text}, so this is the balance from ${fmtDate(okDay)}. Use Update to enter today’s balance by hand, or run the feed again later on GitHub (balance-feed → Actions → Run workflow).` };
   const left = st && st.consentDaysLeft !== '' && st.consentDaysLeft != null ? Number(st.consentDaysLeft) : NaN;
   if (isFinite(left) && left <= 7)
     return { short: `Renew in ${left} day${left === 1 ? '' : 's'}`, long: `The ${B} connection in ${Z} runs out in ${left} day${left === 1 ? '' : 's'}. ${fix}` };
@@ -2877,11 +2892,11 @@ function showVals() {
 
 /* ---------- rail pop-ups: Coming up (bell) and Settings (gear) ---------- */
 let railPop = null;
-// the daily jobs and when cron-job.org starts them (read-only: change them at https://console.cron-job.org/jobs, and in balance-feed/cron.py)
-const JOBS = [
-  { name: 'Overview', note: 'Bank balance', times: '06:45, retries to 08:45' },
-  { name: 'Solar', note: 'Yesterday\'s figures from the battery system', times: '06:45, retries to 08:45' },
-  { name: 'Cover', note: 'Car battery % and the phone alert', times: '19:00' }
+// the daily jobs by the page they update; times come from jobTimes (change them at https://console.cron-job.org/jobs)
+const JOBS = () => [
+  { name: 'Overview', note: 'Bank balance', times: timesText('daily') },
+  { name: 'Solar', note: 'Yesterday\'s figures from the battery system', times: timesText('daily') },
+  { name: 'Cover', note: 'Car battery % and the phone alert', times: timesText('ev') }
 ];
 function paintPop() {
   const p = $('#rail-pop'); if (!p) return;
@@ -2900,7 +2915,7 @@ function paintPop() {
       <div class="pop-sec">Display</div>
       <button type="button" class="pop-sw pop-keep" data-act="hide-vals" role="switch" aria-checked="${hideVals}"><span>Hide values<small>£ figures on Overview, Savings, Mortgage and Pension show as £xxx</small></span><span class="sw${hideVals ? ' on' : ''}"></span></button>
       <div class="pop-sec">Scheduled jobs</div>
-      <div class="pop-jobs">${JOBS.map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs), which is where the times are changed. Retries run every 30 min (07:15, 07:45, 08:15, 08:45) and stop once that day's figures are saved.</small></div>
+      <div class="pop-jobs">${JOBS().map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs), which is where the times are changed. Retries (${esc(jobTimes('daily').retries.join(', '))}) stop once that day's figures are saved. ${schedNote()}</small></div>
       <div class="pop-sec">Your data</div>
       <div class="pop-acts"><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label></div>
       ${G.account ? '<div class="pop-acts pop-out"><button class="btn danger" data-act="signout">Sign out</button></div>' : ''}`;
