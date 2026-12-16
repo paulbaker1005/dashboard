@@ -147,13 +147,15 @@ const FEED_FILE = 'balances.csv', FEED_SYSTEM = ['petty cash', 'undeposited fund
 async function loadFeed(parent) {
   try {
     const p = parent || {}; if (!p.driveId || !p.id) return;
+    G.parent = p; // the Dashboard folder, for saving the job times you ask for
     const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`).then(r => r.ok ? r.text() : null, () => null);
-    const [bal, tx, st, sd, ss, ev, sch] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json')]);
+    const [bal, tx, st, sd, ss, ev, sch, want] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json'), get('schedule-wanted.json')]);
     const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
     S.ev = json(ev) || S.ev; // both cars' battery, from the balance-feed EV job at 7pm
     S.solarFeed = json(sd) || S.solarFeed; // from the balance-feed GitHub job, once a day
     S.solarStatus = json(ss) || S.solarStatus;
     S.sched = json(sch) || S.sched; // the real job times, read back from cron-job.org by the morning job
+    S.schedWant = json(want) || S.schedWant; // the times you asked for in Settings, applied by the next morning run
     if (bal) S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
     if (tx) S.txns = parseTxns(tx);
     S.feedStatus = json(st) || S.feedStatus; // what the feed service said about the bank connection on the last run
@@ -216,6 +218,43 @@ function jobTimes(w) {
   return out;
 }
 const schedNote = () => S.sched && S.sched.updatedAt && !isNaN(Date.parse(S.sched.updatedAt)) ? `Times read from cron-job.org on ${esc(fmtDate(S.sched.updatedAt.slice(0, 10)))}.` : 'Times shown are the usual ones: the real times are read from cron-job.org after the next morning run.';
+// Changing the times: Settings saves schedule-wanted.json; the morning run checks it against the same limits (cron.py) and sets cron-job.org.
+const SCHED_LIM = { morning: ['06:00', '10:00'], retryLatest: '11:00', gap: 15, maxRetries: 6, evening: ['15:00', '23:00'] };
+const tmins = t => +t.slice(0, 2) * 60 + +t.slice(3), tfmt = m => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+const normTime = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '').trim()); const x = m ? pad(+m[1]) + ':' + m[2] : ''; return TIME_RE.test(x) ? x : null; };
+function checkWanted(first, retriesText, ev) {
+  const f = normTime(first), e = normTime(ev), rt = String(retriesText || '').split(/[\s,;]+/).filter(Boolean).map(normTime), L = SCHED_LIM;
+  if (!f || f < L.morning[0] || f > L.morning[1]) return { error: `The morning first try must be between ${L.morning[0]} and ${L.morning[1]}.` };
+  if (!rt.length || rt.length > L.maxRetries || rt.includes(null) || new Set(rt).size !== rt.length) return { error: `Give 1 to ${L.maxRetries} different retry times, like 07:15, 07:45.` };
+  rt.sort();
+  if (rt[0] < tfmt(tmins(f) + L.gap) || rt[rt.length - 1] > L.retryLatest) return { error: `Retries must start at least ${L.gap} minutes after the first try and be no later than ${L.retryLatest}.` };
+  if (new Set(rt.map(t => t.slice(0, 2))).size * new Set(rt.map(t => t.slice(3))).size !== rt.length) return { error: "Those retry times can't be set as one schedule. They need to form a grid, like 07:15, 07:45, 08:15, 08:45 (or just 07:30, 08:00, 08:30)." };
+  if (!e || e < L.evening[0] || e > L.evening[1]) return { error: `The car battery check must be between ${L.evening[0]} and ${L.evening[1]}.` };
+  return { value: { updatedAt: new Date().toISOString(), daily: { first: f, retries: rt }, ev: { first: e } } };
+}
+async function putSibling(name, text) { // saves a file beside the data file, in the Dashboard folder
+  const p = G.parent; if (!p || !p.driveId || !p.id) throw { code: 'noparent' };
+  const r = await gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
+  if (!r.ok) throw { code: 'http', status: r.status };
+}
+const wantKey = w => w && w.daily && w.ev && Array.isArray(w.daily.retries) ? [w.daily.first, w.daily.retries.join(','), w.ev.first].join('|') : '';
+const actualKey = () => { const d = jobTimes('daily'); return [d.first[0], d.retries.join(','), jobTimes('ev').first[0]].join('|'); };
+function schedEditor() {
+  if (S.mode !== 'graph' || G.viewer) return ''; // needs the OneDrive connection; not for someone the file was only shared with
+  const pend = wantKey(S.schedWant) && wantKey(S.schedWant) !== actualKey(), w = S.schedWant && wantKey(S.schedWant) ? S.schedWant : null;
+  const rej = pend && S.sched && Array.isArray(S.sched.rejected) ? S.sched.rejected.filter(x => typeof x === 'string').slice(0, 4) : [];
+  const note = pend ? `<div class="sched-pend">Change waiting: first try ${esc(w.daily.first)}, retries ${esc(w.daily.retries.join(', '))}, cars ${esc(w.ev.first)}. It is applied by the next morning run.${rej.length ? ` <b>Not applied last time:</b> ${rej.map(esc).join(' ')}` : ''}</div>` : '';
+  if (!S.schedEdit) return note + '<div class="pop-acts pop-keep"><button type="button" class="btn" data-act="sched-edit">Change times</button></div>';
+  const d = jobTimes('daily'), first = w ? w.daily.first : d.first[0], rt = w ? w.daily.retries : d.retries, ev = w ? w.ev.first : jobTimes('ev').first[0], L = SCHED_LIM;
+  return note + `<div class="pop-keep sched-ed">
+    <div class="field"><label for="sch-first">Morning first try</label><input id="sch-first" type="time" value="${esc(first)}"></div>
+    <div class="field"><label for="sch-retries">Morning retries (1 to ${L.maxRetries}, separated by commas)</label><input id="sch-retries" type="text" inputmode="numeric" autocomplete="off" value="${esc(rt.join(', '))}"></div>
+    <div class="field"><label for="sch-ev">Car batteries</label><input id="sch-ev" type="time" value="${esc(ev)}"></div>
+    <small>UK time. First try ${L.morning[0]}–${L.morning[1]}; retries at least ${L.gap} min later and by ${L.retryLatest}; cars ${L.evening[0]}–${L.evening[1]}. Retries must form a grid, like 07:15, 07:45, 08:15, 08:45. Changes start after the next morning run.</small>
+    <p class="sched-err" id="sch-err" role="alert" hidden></p>
+    <div class="sched-btns"><button type="button" class="btn primary" data-act="sched-save">Save</button><button type="button" class="btn" data-act="sched-cancel">Cancel</button><button type="button" class="btn" data-act="sched-reset">Usual times</button></div>
+  </div>`;
+}
 const lastTry = () => { const t = jobTimes('daily'), all = [...t.first, ...t.retries].sort(), text = all[all.length - 1]; return { text, min: +text.slice(0, 2) * 60 + +text.slice(3) }; };
 const timesText = w => { const t = jobTimes(w); return t.first.join(', ') + (t.retries.length ? `, retries to ${t.retries[t.retries.length - 1]}` : ''); };
 // Warnings about the feed. A balance that stays the same is normal, so it isn't checked.
@@ -2915,7 +2954,7 @@ function paintPop() {
       <div class="pop-sec">Display</div>
       <button type="button" class="pop-sw pop-keep" data-act="hide-vals" role="switch" aria-checked="${hideVals}"><span>Hide values<small>£ figures on Overview, Savings, Mortgage and Pension show as £xxx</small></span><span class="sw${hideVals ? ' on' : ''}"></span></button>
       <div class="pop-sec">Scheduled jobs</div>
-      <div class="pop-jobs">${JOBS().map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs), which is where the times are changed. Retries (${esc(jobTimes('daily').retries.join(', '))}) stop once that day's figures are saved. ${schedNote()}</small></div>
+      <div class="pop-jobs">${JOBS().map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs). Use Change times below to move them. Retries (${esc(jobTimes('daily').retries.join(', '))}) stop once that day's figures are saved. ${schedNote()}</small></div>${schedEditor()}
       <div class="pop-sec">Your data</div>
       <div class="pop-acts"><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label></div>
       ${G.account ? '<div class="pop-acts pop-out"><button class="btn danger" data-act="signout">Sign out</button></div>' : ''}`;
@@ -2953,6 +2992,16 @@ document.addEventListener('click', async e => {
     hideVals = !hideVals; try { localStorage.setItem(HIDE_KEY, hideVals ? '1' : ''); } catch {}
     render(); if (railPop === 'gear') paintPop();
     toast(hideVals ? 'Values hidden on Overview, Savings, Mortgage and Pension.' : 'Values shown.');
+  } else if (act === 'sched-edit' || act === 'sched-cancel') {
+    S.schedEdit = act === 'sched-edit'; paintPop();
+  } else if (act === 'sched-reset') {
+    $('#sch-first').value = DEF_TIMES.daily.first[0]; $('#sch-retries').value = DEF_TIMES.daily.retries.join(', '); $('#sch-ev').value = DEF_TIMES.ev.first[0];
+  } else if (act === 'sched-save') {
+    const r = checkWanted($('#sch-first').value, $('#sch-retries').value, $('#sch-ev').value), er = $('#sch-err');
+    if (r.error) { er.textContent = r.error; er.hidden = false; return; }
+    er.hidden = true; el.disabled = true;
+    try { await putSibling('schedule-wanted.json', JSON.stringify(r.value, null, 1)); S.schedWant = r.value; S.schedEdit = false; paintPop(); toast('Saved. The next morning run applies it, and the list updates after that.'); }
+    catch { el.disabled = false; toast("Couldn't save the times. Check you're online and try again.", true); }
   } else if (act === 'rail') {
     const open = !document.documentElement.classList.contains('rail-open');
     document.documentElement.classList.toggle('rail-open', open);
