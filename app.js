@@ -93,7 +93,6 @@ function writeDoc() {
   return G.pending;
 }
 const saveFin = () => writeDoc();
-const saveMonth = () => writeDoc();
 
 function setSync(t) { const el = $('#sync-state'); if (el) { el.textContent = t; $('#sync-sep').hidden = !t; } }
 const itemUrl = () => `${GRAPH}/drives/${G.driveId}/items/${G.itemId}`;
@@ -148,14 +147,15 @@ const FEED_FILE = 'balances.csv', FEED_SYSTEM = ['petty cash', 'undeposited fund
 async function loadFeed(parent) {
   try {
     const p = parent || {}; if (!p.driveId || !p.id) return;
-    const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`, { cache: 'no-store' }).then(r => r.ok ? r.text() : null, () => null);
+    const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`).then(r => r.ok ? r.text() : null, () => null);
     const [bal, tx, st, sd, ss, ev] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json')]);
-    try { if (ev) S.ev = JSON.parse(ev); } catch {} // both cars' battery, from the balance-feed EV job at 7pm
-    try { if (sd) S.solarFeed = JSON.parse(sd); } catch {} // from the balance-feed GitHub job, once a day
-    try { if (ss) S.solarStatus = JSON.parse(ss); } catch {}
+    const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+    S.ev = json(ev) || S.ev; // both cars' battery, from the balance-feed EV job at 7pm
+    S.solarFeed = json(sd) || S.solarFeed; // from the balance-feed GitHub job, once a day
+    S.solarStatus = json(ss) || S.solarStatus;
     if (bal) S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
     if (tx) S.txns = parseTxns(tx);
-    if (st) { try { S.feedStatus = JSON.parse(st); } catch {} } // what the feed service said about the bank connection on the last run
+    S.feedStatus = json(st) || S.feedStatus; // what the feed service said about the bank connection on the last run
     if (S.feed || S.txns || S.feedStatus || S.solarFeed || S.solarStatus) render();
   } catch {}
 }
@@ -190,12 +190,11 @@ function feedTime(t) {
   return NaN;
 }
 function parseFeed(text) {
-  const cells = line => { const out = []; let cur = '', q = false; for (const ch of line) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(x => x.trim()); };
-  const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+  const lines = csvRows(text).map(r => r.map(x => x.trim()));
   if (lines.length < 2) return null;
-  const hd = cells(lines[0]).map(x => x.toLowerCase()), ix = n => hd.indexOf(n);
+  const hd = lines[0].map(x => x.toLowerCase()), ix = n => hd.indexOf(n);
   const [it, ia, ib] = [ix('timestamp'), ix('account'), ix('balance')]; if (it < 0 || ia < 0 || ib < 0) return null;
-  let rows = lines.slice(1).map(cells).map(c => ({ t: feedTime(c[it]), name: c[ia] || '', v: Number(c[ib]) }))
+  let rows = lines.slice(1).map(c => ({ t: feedTime(c[it]), name: c[ia] || '', v: Number(c[ib]) }))
     .filter(r => isFinite(r.t) && isFinite(r.v) && !FEED_SYSTEM.includes(r.name.toLowerCase()))
     .sort((a, b) => a.t - b.t);
   const first = rows.findIndex(r => r.v !== 0); if (first < 0) return null;
@@ -372,7 +371,6 @@ function tickState(store, key, mt) {
   return { paid: v === true || (v !== 'no' && !!m), auto: v !== true && v !== 'no' && !!m, m, manual: v === true || v === 'no' };
 }
 // a payment counts as paid only when you tick it
-function paidState(item, k) { const m = S.paid && S.paid.months && S.paid.months[k]; return { paid: !!(m && m[item.id] === true) }; }
 function categories() { return [...items().map(i => i.name), ...GENERIC]; }
 
 /* ---------- headline cards: a tinted icon badge in the top-right corner ---------- */
@@ -1059,7 +1057,6 @@ function ltvTier(ltv) {
   const up = LTV_TIERS.find(x => x >= ltv - 1e-9), down = ltvBand(ltv);
   return up ? [`${down}–${up}% tier`, 'warn'] : ['Over 95%', 'bad'];
 }
-const isOpen = k => !!collapsedSet()['open:' + k]; // for things that start folded
 function epcChip(iso) {
   if (!iso) return null;
   const d = daysUntil(iso);
@@ -2238,7 +2235,6 @@ const paintLine = p => p ? [paintName(p), p.code ? `(${p.code})` : '', p.finish]
 const swatch = (hex, big) => `<span class="sw-dot${big ? ' big' : ''}" style="background:${HEX.test(hex || '') ? hex : 'transparent'}"${HEX.test(hex || '') ? '' : ' data-empty'} aria-hidden="true"></span>`;
 const roomPaint = (hs, r, s) => { const id = r.paint && r.paint[s] && r.paint[s].id; return id ? hs.paints.find(p => p.id === id) || null : null; };
 const paintUses = (hs, pid) => hs.rooms.filter(r => PAINT_S.some(([s]) => r.paint && r.paint[s] && r.paint[s].id === pid));
-const darkText = hex => { if (!HEX.test(hex || '')) return false; const n = parseInt(hex.slice(1), 16), L = (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; return L > 0.55; };
 function dateChip(iso, soon = 45) {
   if (!iso) return null; const d = daysUntil(iso);
   return d < 0 ? ['Overdue', 'bad'] : d <= soon ? [d === 0 ? 'Today' : `In ${d} day${d === 1 ? '' : 's'}`, 'warn'] : [d < 60 ? `In ${d} days` : d < 730 ? `In ${Math.round(d / 30.4)} months` : `In ${Math.round(d / 365.25)} years`, ''];
@@ -2420,13 +2416,6 @@ function stamp(iso) {
 }
 const balSource = b => b.source === 'feed' ? `${LBL('bank')} feed` : b.source === 'bank' ? 'Bank sync' : 'Manual update';
 const balLine = b => balSource(b) + ' ' + stamp(b.asOf);
-function timeAgo(iso) {
-  if (!iso) return '';
-  const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
-  if (mins < 2) return 'just now'; if (mins < 60) return mins + ' min ago';
-  const h = Math.round(mins / 60); if (h < 24) return h + ' h ago';
-  return 'on ' + new Date(iso).toLocaleDateString('en-GB', {day:'numeric', month:'short'});
-}
 function screen(html) { const m = $('#main'); m.dataset.view = ''; m.innerHTML = `<section class="panel gate">${html}</section>`; }
 function setupMsg(t, bad) { const el = $('#setup-msg'); if (el) { el.textContent = t; el.className = 'gate-msg' + (bad ? ' bad' : ''); } }
 function showSetup() {
@@ -2462,7 +2451,7 @@ function render() {
   if (main.dataset.view === r && (main.contains(ae) || inDrawer(ae)) && ae.matches('input,select,textarea') && !SEARCH_IDS.includes(ae.id)) { S.pendingRender = true; return; }
   S.pendingRender = false;
   let banner = '';
-  if (S.mode === 'loading' || (!S.loadedFin && S.mode === 'db')) {
+  if (S.mode === 'loading') {
     main.dataset.view = '';
     main.innerHTML = '<div class="empty" style="padding:60px 0">Loading your budget, balance and transactions…</div>';
     return;
@@ -2544,12 +2533,6 @@ const DR_GROW = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" str
 const DR_SHRINK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/></svg>';
 function setWide(on) { inspWide = !!on; document.body.classList.toggle('insp-wide', inspWide); }
 // the most pressing reminder, pinned at the foot of the details panel
-function drawerAlert() {
-  const r = dueList[0]; if (!r) return '';
-  return `<div class="drawer-f"><button type="button" class="alert-card ${dueTone(r.days) === 'bad' ? '' : 'warn'}" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">
-    <span class="ac-ic">${BELL_I}</span><span><small>Household alert</small>${esc(r.label)}</span><b>${esc(dueWhen(r.days))}</b></button></div>`;
-}
-const BELL_I = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>';
 function closeDrawer(fromHistory) {
   const p = drawerShown && drawerShown.split('|')[0]; if (!p) return;
   if (drawerHist && !fromHistory) { history.back(); return; } // the popstate below does the closing
@@ -2667,7 +2650,7 @@ $('#add-form').addEventListener('submit', async e => {
   const m = clone(S.months[k]) || { items: [] };
   m.items.push(t); S.months[k] = m;
   closeSheets(); render();
-  try { await saveMonth(k); toast(`Saved ${signed(t.amount)} · ${t.desc}`); } catch {}
+  try { await saveFin(); toast(`Saved ${signed(t.amount)} · ${t.desc}`); } catch {}
 });
 
 /* ---------- restore a backup ---------- */
