@@ -146,6 +146,14 @@ async function loadRemote(quiet) {
 // rows are ignored. The free plan has one bank feed, so every other account name is your bank account,
 // even if it's renamed there later.
 const FEED_FILE = 'balances.csv', FEED_SYSTEM = ['petty cash', 'undeposited funds'];
+// The last bank balance is remembered on this device (amount and time only), so a refresh doesn't show an older typed-in balance
+// while the feed loads. It keeps its own time, so a balance typed in later still wins. Signing out clears it.
+const FEED_KEY = 'household-finances-feed-v1';
+function loadFeedLocal() {
+  try { const v = JSON.parse(localStorage.getItem(FEED_KEY) || 'null');
+    if (v && isFinite(v.t) && isFinite(v.v) && !S.feed) { const last = { t: v.t, v: v.v, name: '' }; S.feed = { rows: [last], last, name: '', ageH: (Date.now() - v.t) / 3.6e6, sameDays: 0, sameSince: v.t }; } } catch {}
+}
+const feedWaiting = () => S.mode === 'graph' && !S.feedDone; // the bank files are still on their way
 async function loadFeed(parent) {
   try {
     const p = parent || {}; if (!p.driveId || !p.id) return;
@@ -159,12 +167,14 @@ async function loadFeed(parent) {
     S.sched = json(sch) || S.sched; // the real job times, read back from cron-job.org by the morning job
     S.schedWant = json(want) || S.schedWant; // the times you asked for in Settings, applied by the next morning run
     const dlj = json(dl); if (dlj && Array.isArray(dlj.items)) G.dueSaved = JSON.stringify(dlj.items);
-    if (bal) S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
+    if (bal) { S.feed = parseFeed(bal); // no feed file yet: the balance stays as set by hand
+      try { if (S.feed) localStorage.setItem(FEED_KEY, JSON.stringify({ t: S.feed.last.t, v: S.feed.last.v })); else localStorage.removeItem(FEED_KEY); } catch {} }
     if (tx) S.txns = parseTxns(tx);
     S.feedStatus = json(st) || S.feedStatus; // what the feed service said about the bank connection on the last run
-    if (S.feed || S.txns || S.feedStatus || S.solarFeed || S.solarStatus || S.sched) render();
+    S.feedDone = true; render();
     saveDueList();
   } catch {}
+  finally { if (!S.feedDone) { S.feedDone = true; render(); } }
 }
 // transactions.csv from the cloud job: id,date,amount,payee,description,reference,account (amount: + in, − out)
 const TX_FILE = 'transactions.csv';
@@ -285,7 +295,7 @@ const timesText = w => { const t = jobTimes(w); return t.first.join(', ') + (t.r
 // What counts is when the feed service last got data from the bank (it changes daily while the connection works).
 function feedWarn() {
   const f = S.feed, st = S.feedStatus;
-  if (!f && !st) return null;
+  if ((!f && !st) || feedWaiting()) return null;
   const B = LBL('bank'), Z = LBL('feed');
   const fix = `Reconnect it in ${Z}: Banking → the ${B} account → Reconnect, then approve in the ${B} app.`;
   if (st && (st.consentExpired === true || st.consentExpired === 'true'))
@@ -543,11 +553,13 @@ function viewOverview() {
 
   // the Overview always shows the current pay month
   const net = bal ? bal.value + toCome - toPay : null;
+  // until the bank files arrive: payments seen in the bank aren't ticked yet, and on a new device the balance may be an old typed-in one
+  const wait = feedWaiting(), waitTx = wait && !S.txns, waitBal = wait && !S.feed, upd = '<span class="val wait">Updating…</span>';
   let h = `<section class="kpis sticky" aria-label="Key figures">
-      <div class="kpi hero"><span class="lab">Balance today</span><span class="val">${bal ? esc(money(bal.value)) : '—'}</span>
-        <span class="sub">${bal ? esc(balLine(bal)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn() ? ` <span class="chip warn" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
-      <div class="kpi">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span><span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span></div>
-      <div class="kpi">${KI('left', 'good')}<span class="lab">Left after bills</span><span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span><span class="sub">${toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
+      <div class="kpi hero"><span class="lab">Balance today</span>${waitBal ? upd : `<span class="val">${bal ? esc(money(bal.value)) : '—'}</span>`}
+        <span class="sub">${waitBal ? '&nbsp;' : bal ? esc(balLine(bal)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn() ? ` <span class="chip warn" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
+      <div class="kpi">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span>${waitTx ? `${upd}<span class="sub">&nbsp;</span>` : `<span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span>`}</div>
+      <div class="kpi">${KI('left', 'good')}<span class="lab">Left after bills</span>${waitTx || waitBal ? upd : `<span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span>`}<span class="sub">${waitTx || waitBal ? '&nbsp;' : toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
       <div class="kpi">${KI('trend', 'violet')}<span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
     </section>`;
 
@@ -3717,11 +3729,11 @@ document.addEventListener('click', async e => {
     const hint = signinHint(); // go straight to your account; the account picker only for a first sign-in
     G.msal.loginRedirect(hint ? { scopes: CONFIG.scopes, loginHint: hint } : { scopes: CONFIG.scopes, prompt: 'select_account' });
   } else if (act === 'signout') {
-    try { localStorage.removeItem(LS_KEY); localStorage.removeItem(FILE_KEY); localStorage.removeItem(HINT_KEY); } catch {} // signing out stops the automatic sign-in too
+    try { localStorage.removeItem(LS_KEY); localStorage.removeItem(FEED_KEY); localStorage.removeItem(FILE_KEY); localStorage.removeItem(HINT_KEY); } catch {} // signing out stops the automatic sign-in too
     G.msal.logoutRedirect({ account: G.account, postLogoutRedirectUri: location.origin + location.pathname });
   } else if (act === 'setup-create') {
     el.disabled = true; setupMsg('Creating your data file in OneDrive…');
-    try { await createOwnFile(); S.mode = 'graph'; S.loadedFin = S.loadedMonths = true; setSync('Saved to OneDrive'); render();
+    try { await createOwnFile(); S.mode = 'graph'; S.feedDone = true; S.loadedFin = S.loadedMonths = true; setSync('Saved to OneDrive'); render();
       toast('Data file created. Use Restore a backup at the bottom to bring in your data.'); }
     catch (e) { el.disabled = false; setupMsg('Couldn\'t create the file (' + (e.status || e.code) + '). Check you\'re signed in to the right account and try again.', true); }
   } else if (act === 'setup-link') {
@@ -3958,7 +3970,7 @@ async function boot() {
   }
   try { sessionStorage.removeItem(AUTO_KEY); if (G.account.username) localStorage.setItem(HINT_KEY, G.account.username); } catch {}
   $('#signout-btn').hidden = $('#signout-sep').hidden = false;
-  loadLocal(); // show the last copy straight away while OneDrive loads
+  loadLocal(); loadFeedLocal(); // show the last copy straight away while OneDrive loads
   try {
     const saved = JSON.parse(localStorage.getItem(FILE_KEY) || 'null');
     if (saved) { G.driveId = saved.driveId; G.itemId = saved.itemId; }
