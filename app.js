@@ -2177,6 +2177,17 @@ function addCar(d, all, days, en) {
   d.carCost = pk != null ? (car * cheap * op + d.carPeak * pk) / 100 : null;
   return d;
 }
+// more than this at the peak rate in a day (averaged over the period) is flagged: a normal day here is well under 1 kWh,
+// so it means something big, like the car or battery charging, ran in peak hours
+const SOL_PEAK_HIGH = 2;
+function homeBar(t) { // where the home's electricity came from, as one bar
+  const parts = [['Grid', t.gridHome, 'hb-g'], ['Battery', t.batHome, 'hb-b'], ['Solar', t.solHome, 'hb-s']].filter(x => x[1] != null), tot = sum(parts, x => x[1]);
+  if (t.home == null || !tot) return '';
+  const p = v => Math.round(v / tot * 100);
+  return `<section class="panel home-use" aria-labelledby="hu-h"><div class="panel-h"><h3 id="hu-h">Home used</h3><span class="right"><b>${esc(kwh1(t.home))}</b></span></div>
+    <div class="hb" role="img" aria-label="${esc(parts.map(([l, v]) => `${l} ${p(v)}%`).join(', '))}">${parts.filter(x => x[1] > 0).map(([, v, c]) => `<span class="${c}" style="flex:${v.toFixed(3)} 1 0"></span>`).join('')}</div>
+    <div class="hb-k">${parts.map(([l, v, c]) => `<span><i class="${c}"></i><b>${p(v)}%</b> ${l} <small>${esc(kwh1(v))}</small></span>`).join('')}</div></section>`;
+}
 function lastCar(all, days, before, en) { // the nearest earlier day with a car charge
   for (let i = days.length - 1; i >= 0; i--) { if (days[i] >= before || carSlots(all[days[i]]).length < 2) continue; const d = addCar(solDay(days[i], all[days[i]], en), all, days, en); if (d.car > 0) return d; }
   return null;
@@ -2295,17 +2306,21 @@ function solarFeedHtml() {
     <div class="sol-nav"><button class="icon-btn" data-act="sol-at" data-v="${prev}" ${prev < days[0] ? 'disabled' : ''} aria-label="Previous" title="Previous">${DR_PREV}</button><b>${esc(title)}</b><button class="icon-btn" data-act="sol-at" data-v="${next}" ${next > days[days.length - 1] ? 'disabled' : ''} aria-label="Next" title="Next">${DR_NEXT}</button></div></div>`;
   if (!list.length) return o + '<div class="empty">No solar data for this period.</div>';
   const pc = (a, b) => a != null && b ? Math.round(a / b * 100) : null, k1 = v => esc(kwh1(v));
-  // 1) the summary
+  // 1) the summary: cost first, then a line for each part with its figures lined up on the right
+  const n2 = v => v == null ? '—' : esc(kwh1(v).replace(' kWh', '')), gbp = v => v == null ? '—' : esc(money(v));
+  const row = (l, v, o2 = {}) => `<div class="kl${o2.cls ? ' ' + o2.cls : ''}"${o2.tip ? ` title="${esc(o2.tip)}"` : ''}><dt>${esc(l)}</dt><dd>${v}</dd>${o2.cost != null ? `<dd class="kl-c">${o2.cost}</dd>` : ''}</div>`;
+  const rows = (...r) => `<dl class="kls">${r.join('')}</dl>`;
+  const hiPeak = t.peak != null && t.peak / t.days > SOL_PEAK_HIGH;
+  const hi = hiPeak ? { cls: 'hi', tip: `More than ${SOL_PEAK_HIGH} kWh a day at the peak rate, which is higher than normal here` } : {}, pkL = hiPeak ? 'Peak · high' : 'Peak';
   o += `<section class="kpis kpis-4" aria-label="Solar summary">
-    <div class="kpi">${KI('sun', 'amber')}<span class="lab">Solar generated</span><span class="val">${k1(t.gen)}</span>
-      <span class="sub">${t.gen != null ? `${esc(LBL('solar'))} panels ${k1(t.bat)} · ${esc(LBL('roof'))} ${k1(t.roof)}` : 'Not in the older readings'}</span></div>
+    <div class="kpi">${KI('bolt', 'violet')}<span class="lab" title="An estimate from your rates">Electricity cost</span><span class="val">${gbp(t.net)}</span>
+      ${rows(row('Off-peak', gbp(t.offCost)), row(pkL, gbp(t.peakCost), hi), row('Standing', gbp(t.standing), { tip: 'Standing charge' }), row('Export', t.earned ? `−${gbp(t.earned)}` : gbp(t.earned), { cls: 'pos' }))}</div>
     <div class="kpi">${KI('down', 'blue')}<span class="lab">Grid imported</span><span class="val">${k1(t.imp)}</span>
-      <span class="sub">Off-peak ${k1(t.off)} · Peak ${k1(t.peak)}${t.est ? ' <span class="chip" title="No 20-minute readings for some days: the battery\'s grid top-up is counted as off-peak, the rest as peak">estimate</span>' : ''}</span></div>
+      ${rows(row('Off-peak', n2(t.off), { cost: gbp(t.offCost) }), row(pkL, n2(t.peak), Object.assign({ cost: gbp(t.peakCost) }, hi)))}${t.est ? '<span class="sub"><span class="chip" title="No 20-minute readings for some days: the battery\'s grid top-up is counted as off-peak, the rest as peak">estimate</span></span>' : ''}</div>
     <div class="kpi">${KI('up', 'good')}<span class="lab">Grid exported</span><span class="val">${k1(t.exp)}</span>
-      <span class="sub">${t.expBat != null || t.expSol != null ? `From battery ${k1(t.expBat)} · from solar ${k1(t.expSol)}` : ''}</span></div>
-    <div class="kpi">${KI('bolt', 'violet')}<span class="lab">Electricity cost (estimate)</span><span class="val">${t.net != null ? esc(money(t.net)) : '—'}</span>
-      <span class="sub">Peak ${esc(money(t.peakCost || 0))} · Off-peak ${esc(money(t.offCost || 0))} · Standing ${esc(money(t.standing || 0))}</span>
-      <span class="sub">Less export <span class="pos">${esc(money(t.earned || 0))}</span></span></div>
+      ${t.expBat != null || t.expSol != null ? rows(row('From battery', n2(t.expBat)), row('From solar', n2(t.expSol))) : ''}</div>
+    <div class="kpi">${KI('sun', 'amber')}<span class="lab">Solar generated</span><span class="val">${k1(t.gen)}</span>
+      ${t.gen != null ? rows(row(`${LBL('solar')} panels`, n2(t.bat)), row(LBL('roof'), n2(t.roof))) : '<span class="sub">Not in the older readings</span>'}</div>
   </section>`;
   // 2) the chart: hours for a day (grid only: the solar system doesn't give solar by the hour), days for a week or month, months for a year
   let buckets, unit;
@@ -2338,9 +2353,9 @@ function solarFeedHtml() {
   if (buckets) o += solChart(buckets, unit, { noGen: view === 'day', car: view === 'day' && list[0].car > 0 });
   if (view === 'day') o += `<p class="hint">Solar isn't shown hour by hour: ${esc(LBL('solar'))} only gives it as a total for the whole day${t.gen != null ? ` (this day <b>${k1(t.gen)}</b>: ${esc(LBL('solar'))} panels ${k1(t.bat)}, ${esc(LBL('roof'))} ${k1(t.roof)})` : ''}. Pick Week or Month to see solar day by day.</p>`;
   o += carHtml(list, t, view, t.car ? null : lastCar(f.days, days, from, en));
+  o += homeBar(t);
   // 3) a few plain-English points
   const notes = [];
-  if (t.home != null) notes.push(`Home used <b>${k1(t.home)}</b>: ${[['grid', t.gridHome], ['battery', t.batHome], ['solar', t.solHome]].filter(x => x[1] != null).map(([l, v]) => `${pc(v, t.home)}% from the ${l}`).join(', ')}`);
   if (t.chg != null || t.dis != null) notes.push(`Battery charged <b>${k1(t.chg)}</b>${t.gridBat != null ? ` (${k1(t.gridBat)} of it from the grid)` : ''} and gave back <b>${k1(t.dis)}</b>${t.expBat ? ` (${k1(t.expBat)} of it exported)` : ''}`);
   if (t.worth != null && t.worth > 0) notes.push(`Solar you kept was worth about <b>${esc(money(t.worth))}</b> at the peak rate, plus <b>${esc(money(t.earned || 0))}</b> from export`);
   if (t.days > 1 && t.net != null) notes.push(`Average <b>${esc(money(t.net / t.days))}</b> a day over ${t.days} days`);
