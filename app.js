@@ -2165,7 +2165,11 @@ function addCar(d, all, days, en) {
   d.carCost = pk != null ? (car * cheap * op + d.carPeak * pk) / 100 : null;
   return d;
 }
-function carHtml(list, t, view) {
+function lastCar(all, days, before, en) { // the nearest earlier day with a car charge
+  for (let i = days.length - 1; i >= 0; i--) { if (days[i] >= before || carSlots(all[days[i]]).length < 2) continue; const d = addCar(solDay(days[i], all[days[i]], en), all, days, en); if (d.car > 0) return d; }
+  return null;
+}
+function carHtml(list, t, view, last) {
   const known = list.filter(d => d.car != null), on = known.filter(d => d.car > 0); if (!known.length) return '';
   const when = { day: 'on this day', week: 'this week', month: 'this month', year: 'this year' }[view];
   const each = view === 'year' ? [...new Set(on.map(d => d.ds.slice(0, 7)))].map(m => { const x = solTotal(on.filter(d => d.ds.startsWith(m))); return Object.assign(x, { lab: fmtDate(m + '-01', { month: 'long' }), go: ['month', m + '-01'] }); })
@@ -2174,7 +2178,7 @@ function carHtml(list, t, view) {
   return `<section class="panel car-sec" aria-labelledby="car-h"><div class="panel-h"><h3 id="car-h">Car charging</h3><span class="right">Estimate</span></div>
     ${on.length ? `<div class="car-top"><span class="val">${t.carCost != null ? esc(money(t.carCost)) : '—'}</span><span class="muted">${esc(kwh1(t.car))}${t.carCost != null ? ` · ${(t.carCost / t.car * 100).toFixed(1)}p a kWh on average` : ''}${view === 'day' ? '' : ` · charged on ${on.length} day${on.length === 1 ? '' : 's'}`}</span>${peak(t)}</div>
       ${view === 'day' ? '' : `<div class="tbl-wrap"><table class="hist"><thead><tr><th>${view === 'year' ? 'Month' : 'Day'}</th><th class="num">kWh</th><th class="num">Cost</th><th></th></tr></thead><tbody>${each.slice().reverse().map(x => `<tr><td class="nowrap"><button type="button" class="link-btn" data-act="sol-open" data-w="${x.go[0]}" data-v="${esc(x.go[1])}">${esc(x.lab)}</button></td><td class="num">${esc(x.car.toFixed(1))}</td><td class="num">${x.carCost != null ? esc(money(x.carCost)) : '—'}</td><td>${peak(x)}</td></tr>`).join('')}</tbody></table></div>`}`
-    : `<div class="empty">No car charging ${when}.</div>`}
+    : `<div class="empty">No car charging ${when}.${last ? `<br>Last charged <button type="button" class="link-btn" data-act="sol-open" data-w="day" data-v="${esc(last.ds)}">${esc(fmtDate(last.ds, { weekday: 'long', day: 'numeric', month: 'long' }))}</button>: ${esc(last.car.toFixed(1))} kWh${last.carCost != null ? `, ${esc(money(last.carCost))}` : ''}.` : ''}</div>`}
     <p class="hint">Grid power only, and already included in the electricity cost above. The battery's overnight charge is measured separately, so it isn't counted here. Other heavy use while the car charges would be counted as car.${known.length < list.length ? ' Some days have no 20-minute readings, so they are left out.' : ''}</p></section>`;
 }
 const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'self', 'peakCost', 'offCost', 'standing', 'earned', 'worth', 'car', 'carCost', 'carPeak'];
@@ -2194,9 +2198,10 @@ function solRange(view, at) { // [first day, last day, title, previous anchor, n
   return [`${d.getFullYear()}-01-01`, `${d.getFullYear()}-12-31`, String(d.getFullYear()), `${d.getFullYear() - 1}-01-01`, `${d.getFullYear() + 1}-01-01`];
 }
 // the chart matches the summary: per bucket a solar bar (battery-system panels + roof panels), an import bar (off-peak + peak) and an export bar
-const solBars = () => [
+// in the day view the car's share of each hour's import has its own colour, so peak and off-peak are drawn without it (offX, peakX)
+const solBars = car => [
   ['gen', 'Solar', [['bat', `${LBL('solar')} panels`, 'sc-gen'], ['roof', LBL('roof'), 'sc-gen2']]],
-  ['imp', 'Imported', [['off', 'Off-peak', 'sc-imp2'], ['peak', 'Peak', 'sc-imp']]],
+  ['imp', 'Imported', car ? [['off', 'Off-peak', 'sc-imp2', 'offX'], ['peak', 'Peak', 'sc-imp', 'peakX'], ['car', 'Car', 'sc-car']] : [['off', 'Off-peak', 'sc-imp2'], ['peak', 'Peak', 'sc-imp']]],
   ['exp', 'Exported', [['exp', 'Exported', 'sc-exp']]]];
 // the key's items switch their part of the bars on and off (remembered on this device)
 const SOL_HIDE_KEY = 'household-finances-sol-hide';
@@ -2217,10 +2222,10 @@ function solCostTip(b, k) {
 function solChart(buckets, unitLabel, opt = {}) {
   const segs = (b, [k, , parts]) => {
     const shown = parts.filter(([p]) => !solHide.has(p)); if (!shown.length) return [];
-    const v = shown.map(([p, , cls]) => [b[p] || 0, cls]);
+    const v = shown.map(([p, , cls, draw]) => [b[draw || p] || 0, cls]);
     return v.some(x => x[0] > 0) || shown.length < parts.length ? v : [[b[k] || 0, parts[0][2]]];
   };
-  const max = Math.max(0.1, ...buckets.flatMap(b => solBars().map(g => segs(b, g).reduce((s, x) => s + x[0], 0))));
+  const max = Math.max(0.1, ...buckets.flatMap(b => solBars(opt.car).map(g => segs(b, g).reduce((s, x) => s + x[0], 0))));
   const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(x => max / x <= 4) || 2000, top = Math.ceil(max / step) * step;
   const W = 720, H = 220, L = 40, B = 24, T = 8, pw = W - L - 8, ph = H - B - T, bw = pw / buckets.length, gap = 2;
   const barW = Math.max(2, Math.min(14, (bw - 6) / 3 - gap)), y = v => T + ph - v / top * ph;
@@ -2240,9 +2245,9 @@ function solChart(buckets, unitLabel, opt = {}) {
   const every = Math.ceil(buckets.length / 12);
   buckets.forEach((b, i) => {
     const x0 = L + i * bw, gx = x0 + (bw - (3 * barW + 2 * gap)) / 2;
-    solBars().forEach((grp, j) => { g += stack(gx + j * (barW + gap), segs(b, grp)); });
+    solBars(opt.car).forEach((grp, j) => { g += stack(gx + j * (barW + gap), segs(b, grp)); });
     if (i % every === 0) g += `<text class="sc-ax" x="${x0 + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.lab)}</text>`;
-    const tip = `${b.tip}\n` + solBars().map(([k, l, parts]) => `${l}: ${kwh1(b[k])}${b[k] != null ? solCostTip(b, k) : ''}${parts.length > 1 && b[k] != null ? ` (${parts.map(([p, pl]) => `${pl} ${kwh1(b[p])}${solCostTip(b, p)}`).join(', ')})` : ''}`).join('\n');
+    const tip = `${b.tip}\n` + solBars().map(([k, l, parts]) => `${l}: ${kwh1(b[k])}${b[k] != null ? solCostTip(b, k) : ''}${parts.length > 1 && b[k] != null ? ` (${parts.map(([p, pl]) => `${pl} ${kwh1(b[p])}${solCostTip(b, p)}`).join(', ')})` : ''}`).join('\n') + (b.tip2 || '');
     g += `<rect class="sc-hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\n/g, ', '))}"/>`;
   });
   const na = k => opt.noGen && (k === 'bat' || k === 'roof');
@@ -2250,7 +2255,7 @@ function solChart(buckets, unitLabel, opt = {}) {
     : `<button type="button" class="sc-btn${solHide.has(k) ? ' off' : ''}" data-act="sol-key" data-k="${k}" aria-pressed="${!solHide.has(k)}" title="${solHide.has(k) ? 'Show' : 'Hide'} ${esc(l)}"><i class="sc-key ${cls}"></i>${esc(l)}</button>`;
   const grp = (l, ks) => ks.every(na) ? `<b>${l}</b>` : `<button type="button" class="sc-btn sc-gl${ks.every(k => solHide.has(k)) ? ' off' : ''}" data-act="sol-key" data-k="${ks.join(',')}" title="Show or hide all ${l.toLowerCase()}"><b>${l}</b></button>`;
   return `<figure class="sol-chart"><div class="sc-legend"><span class="sc-lg">${grp('Solar', ['bat', 'roof'])}${key('bat', 'sc-gen', LBL('solar'))}${key('roof', 'sc-gen2', LBL('roof'))}</span>
-      <span class="sc-lg">${grp('Imported', ['off', 'peak'])}${key('off', 'sc-imp2', 'Off-peak')}${key('peak', 'sc-imp', 'Peak')}</span>${key('exp', 'sc-exp', 'Exported')}<span class="muted">${esc(unitLabel)}</span></div>
+      <span class="sc-lg">${grp('Imported', opt.car ? ['off', 'peak', 'car'] : ['off', 'peak'])}${key('off', 'sc-imp2', 'Off-peak')}${key('peak', 'sc-imp', 'Peak')}${opt.car ? key('car', 'sc-car', 'Car') : ''}</span>${key('exp', 'sc-exp', 'Exported')}<span class="muted">${esc(unitLabel)}</span></div>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Solar generated, grid imported and exported">${g}</svg></figure>`;
 }
 // all of the app's figures, a row a day, with the peak / off-peak split and the cost; folded away by default
@@ -2303,6 +2308,11 @@ function solarFeedHtml() {
     const pk = rateAt(en, 'elec', 'peak', d.ds), op = rateAt(en, 'elec', 'offpeak', d.ds) ?? pk, ex = rateAt(en, 'exp', 'rate', d.ds);
     hr.forEach(b => { b.imp *= fi; b.off *= fi; b.peak *= fi; b.exp *= fe;
       b.peakCost = pk != null ? b.peak * pk / 100 : null; b.offCost = op != null ? b.off * op / 100 : null; b.earned = ex != null ? b.exp * ex / 100 : null; });
+    if (d.car > 0) { // share the day's car kWh over the hours it was charging, in step with the meter
+      const cs = carSlots(d), tot = sum(cs, x => x[1]);
+      cs.forEach(([m, w]) => { const b = hr[Math.min(23, Math.floor(m / 60))], k = inOff(m, en.elec) ? 'carOff' : 'carPk'; b[k] = (b[k] || 0) + d.car * w / tot; });
+      hr.forEach(b => { const o1 = Math.min(b.off, b.carOff || 0), p1 = Math.min(b.peak, b.carPk || 0); b.car = o1 + p1; b.offX = b.off - o1; b.peakX = b.peak - p1; if (b.car > 0.005) b.tip2 = `\nCar: about ${kwh1(b.car)} of the import`; });
+    }
     buckets = gc.length ? hr : null; unit = 'kWh each hour';
   } else if (view === 'year') {
     buckets = Array.from({ length: 12 }, (_, m) => { const mm = from.slice(0, 4) + '-' + String(m + 1).padStart(2, '0'), x = solTotal(list.filter(d => d.ds.startsWith(mm)));
@@ -2313,9 +2323,9 @@ function solarFeedHtml() {
       buckets.push(Object.assign({}, x, { lab: view === 'week' ? d.toLocaleDateString('en-GB', { weekday: 'short' }) : String(d.getDate()), tip: fmtDate(ds, { weekday: 'short', day: 'numeric', month: 'short' }) })); }
     unit = 'kWh each day';
   }
-  if (buckets) o += solChart(buckets, unit, { noGen: view === 'day' });
+  if (buckets) o += solChart(buckets, unit, { noGen: view === 'day', car: view === 'day' && list[0].car > 0 });
   if (view === 'day') o += `<p class="hint">Solar isn't shown hour by hour: ${esc(LBL('solar'))} only gives it as a total for the whole day${t.gen != null ? ` (this day <b>${k1(t.gen)}</b>: ${esc(LBL('solar'))} panels ${k1(t.bat)}, ${esc(LBL('roof'))} ${k1(t.roof)})` : ''}. Pick Week or Month to see solar day by day.</p>`;
-  o += carHtml(list, t, view);
+  o += carHtml(list, t, view, t.car ? null : lastCar(f.days, days, from, en));
   // 3) a few plain-English points
   const notes = [];
   if (t.home != null) notes.push(`Home used <b>${k1(t.home)}</b>: ${[['grid', t.gridHome], ['battery', t.batHome], ['solar', t.solHome]].filter(x => x[1] != null).map(([l, v]) => `${pc(v, t.home)}% from the ${l}`).join(', ')}`);
