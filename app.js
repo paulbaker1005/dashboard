@@ -2143,7 +2143,41 @@ function solDay(ds, rec, en) {
   return Object.assign(d, { peakCost: d.peak != null && pk != null ? d.peak * pk / 100 : null, offCost: d.off != null && op != null ? d.off * op / 100 : null,
     standing: sc != null ? sc / 100 : null, earned: d.exp != null && ex != null ? d.exp * ex / 100 : null, worth: d.self != null && pk != null ? d.self * pk / 100 : null });
 }
-const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'self', 'peakCost', 'offCost', 'standing', 'earned', 'worth'];
+// Car charging, worked out from the same figures (no car sign-in needed). The battery's grid top-up is measured separately by the
+// solar app, so it is never counted here. A car shows as the meter reading over CAR_W for two or more 20-minute readings (the battery
+// alone peaks around 2.7 kW); its kWh is then the grid power the home used, less what the home uses on nearby days with no car.
+const CAR_W = 4500, CAR_HOME = 2.5;
+const carSlots = rec => (((rec || {}).curve || {}).grid || []).filter(([, w]) => w > CAR_W);
+function carBase(all, days, ds) { // the home's usual grid use: the middle value of the 14 nearest days with no car charging
+  const near = days.filter(d => { const r = all[d] || {}; return r.app && solN(r.app.grid_to_home) != null && ((r.curve || {}).grid || []).length > 60 && !carSlots(r).length; })
+    .sort((a, b) => Math.abs(parseISO(a) - parseISO(ds)) - Math.abs(parseISO(b) - parseISO(ds))).slice(0, 14).map(d => solN(all[d].app.grid_to_home)).sort((a, b) => a - b);
+  return near.length >= 3 ? near[Math.floor(near.length / 2)] : CAR_HOME;
+}
+function addCar(d, all, days, en) {
+  d.car = d.carCost = d.carPeak = null;
+  if (d.gridHome == null || !((d.curve || {}).grid || []).length) return d; // can't tell
+  d.car = d.carCost = d.carPeak = 0;
+  const s = carSlots(d); if (s.length < 2) return d;
+  const car = Math.max(0, d.gridHome - carBase(all, days, d.ds)); if (car < 1) return d;
+  const pk = rateAt(en, 'elec', 'peak', d.ds), op = rateAt(en, 'elec', 'offpeak', d.ds) ?? pk, hours = en.elec.offStart || en.elec.offStart2;
+  const cheap = hours ? sum(s.filter(([m]) => inOff(m, en.elec)), x => x[1]) / sum(s, x => x[1]) : 0;
+  d.car = car; d.carPeak = car * (1 - cheap);
+  d.carCost = pk != null ? (car * cheap * op + d.carPeak * pk) / 100 : null;
+  return d;
+}
+function carHtml(list, t, view) {
+  const known = list.filter(d => d.car != null), on = known.filter(d => d.car > 0); if (!known.length) return '';
+  const when = { day: 'on this day', week: 'this week', month: 'this month', year: 'this year' }[view];
+  const each = view === 'year' ? [...new Set(on.map(d => d.ds.slice(0, 7)))].map(m => { const x = solTotal(on.filter(d => d.ds.startsWith(m))); return Object.assign(x, { lab: fmtDate(m + '-01', { month: 'long' }), go: ['month', m + '-01'] }); })
+    : on.map(d => Object.assign({}, d, { lab: fmtDate(d.ds, { weekday: 'short', day: 'numeric', month: 'short' }), go: ['day', d.ds] }));
+  const peak = x => x.carPeak > 0.05 ? `<span class="chip warn">${esc(kwh1(x.carPeak))} at peak rate</span>` : '';
+  return `<section class="panel car-sec" aria-labelledby="car-h"><div class="panel-h"><h3 id="car-h">Car charging</h3><span class="right">Estimate</span></div>
+    ${on.length ? `<div class="car-top"><span class="val">${t.carCost != null ? esc(money(t.carCost)) : '—'}</span><span class="muted">${esc(kwh1(t.car))}${t.carCost != null ? ` · ${(t.carCost / t.car * 100).toFixed(1)}p a kWh on average` : ''}${view === 'day' ? '' : ` · charged on ${on.length} day${on.length === 1 ? '' : 's'}`}</span>${peak(t)}</div>
+      ${view === 'day' ? '' : `<div class="tbl-wrap"><table class="hist"><thead><tr><th>${view === 'year' ? 'Month' : 'Day'}</th><th class="num">kWh</th><th class="num">Cost</th><th></th></tr></thead><tbody>${each.slice().reverse().map(x => `<tr><td class="nowrap"><button type="button" class="link-btn" data-act="sol-open" data-w="${x.go[0]}" data-v="${esc(x.go[1])}">${esc(x.lab)}</button></td><td class="num">${esc(x.car.toFixed(1))}</td><td class="num">${x.carCost != null ? esc(money(x.carCost)) : '—'}</td><td>${peak(x)}</td></tr>`).join('')}</tbody></table></div>`}`
+    : `<div class="empty">No car charging ${when}.</div>`}
+    <p class="hint">Grid power only, and already included in the electricity cost above. The battery's overnight charge is measured separately, so it isn't counted here. Other heavy use while the car charges would be counted as car.${known.length < list.length ? ' Some days have no 20-minute readings, so they are left out.' : ''}</p></section>`;
+}
+const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'self', 'peakCost', 'offCost', 'standing', 'earned', 'worth', 'car', 'carCost', 'carPeak'];
 function solTotal(list) {
   const t = { days: list.length, est: list.some(d => d.est) };
   for (const k of SOL_SUM) { const v = list.filter(d => d[k] != null); t[k] = v.length ? sum(v, d => d[k]) : null; }
@@ -2239,7 +2273,7 @@ function solarFeedHtml() {
   const view = SOL_VIEWS[S.solView] ? S.solView : 'day';
   const at = S.solAt && S.solAt <= days[days.length - 1] ? S.solAt : days[days.length - 1];
   const [from, to, title, prev, next] = solRange(view, at);
-  const list = days.filter(d => d >= from && d <= to).map(d => solDay(d, f.days[d], en)), t = solTotal(list);
+  const list = days.filter(d => d >= from && d <= to).map(d => addCar(solDay(d, f.days[d], en), f.days, days, en)), t = solTotal(list);
   let o = `<div class="sol-bar1"><div class="sav-filter" role="group" aria-label="Period">${Object.entries(SOL_VIEWS).map(([k, l]) => `<button class="sf${k === view ? ' on' : ''}" data-act="sol-view" data-v="${k}" aria-pressed="${k === view}">${l}</button>`).join('')}</div>
     <div class="sol-nav"><button class="icon-btn" data-act="sol-at" data-v="${prev}" ${prev < days[0] ? 'disabled' : ''} aria-label="Previous" title="Previous">${DR_PREV}</button><b>${esc(title)}</b><button class="icon-btn" data-act="sol-at" data-v="${next}" ${next > days[days.length - 1] ? 'disabled' : ''} aria-label="Next" title="Next">${DR_NEXT}</button></div></div>`;
   if (!list.length) return o + '<div class="empty">No solar data for this period.</div>';
@@ -2281,6 +2315,7 @@ function solarFeedHtml() {
   }
   if (buckets) o += solChart(buckets, unit, { noGen: view === 'day' });
   if (view === 'day') o += `<p class="hint">Solar isn't shown hour by hour: ${esc(LBL('solar'))} only gives it as a total for the whole day${t.gen != null ? ` (this day <b>${k1(t.gen)}</b>: ${esc(LBL('solar'))} panels ${k1(t.bat)}, ${esc(LBL('roof'))} ${k1(t.roof)})` : ''}. Pick Week or Month to see solar day by day.</p>`;
+  o += carHtml(list, t, view);
   // 3) a few plain-English points
   const notes = [];
   if (t.home != null) notes.push(`Home used <b>${k1(t.home)}</b>: ${[['grid', t.gridHome], ['battery', t.batHome], ['solar', t.solHome]].filter(x => x[1] != null).map(([l, v]) => `${pc(v, t.home)}% from the ${l}`).join(', ')}`);
