@@ -2625,14 +2625,14 @@ async function darkPlan(src) {
   const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
   const BG = [19, 25, 38], FLOOR = [30, 40, 60], WALL = [70, 92, 122], LF = 236, LW = 48;
   const mix = (a, b, t) => [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * t);
+  // the new colour for each level of brightness is worked out once, then looked up for every pixel
+  const to = Array.from({ length: 256 }, (_, L) => L >= LF ? mix(FLOOR, BG, Math.min(1, (L - LF) / (255 - LF))) : mix(WALL, FLOOR, Math.max(0, (L - LW) / (LF - LW))));
   for (let i = 0; i < p.length; i += 4) {
-    const L = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
-    const o = L >= LF ? mix(FLOOR, BG, Math.min(1, (L - LF) / (255 - LF))) : mix(WALL, FLOOR, Math.max(0, (L - LW) / (LF - LW)));
+    const o = to[Math.round(0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2])];
     p[i] = o[0]; p[i + 1] = o[1]; p[i + 2] = o[2];
   }
   x.putImageData(d, 0, 0);
-  const b = await new Promise(res => c.toBlob(res, 'image/png'));
-  return URL.createObjectURL(b);
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(), 'image/png'));
 }
 // The plans are fetched as soon as your data has loaded, not when you open Property, and a copy is kept on this device so they
 // show at once next time. OneDrive is still checked each visit, so a changed plan replaces the copy. Signing out clears it.
@@ -2642,24 +2642,28 @@ async function planFetch(file, dir) {
   const f = G.folder || await dashFolder(); // one request by its path under the Dashboard folder
   return gfetch(`${GRAPH}/drives/${f.driveId}/items/${f.id}:/${(dir + '/' + file).split('/').map(encodeURIComponent).join('/')}:/content`);
 }
-async function showPlan(file, blob) {
-  const url = URL.createObjectURL(blob), draw = () => { if (route() === 'property') render(); }, put = dark => { planUrls[file] = url; if (dark) planUrls[file + '|dark'] = dark; draw(); };
-  if (!isDark()) { delete planUrls[file + '|dark']; put(); } // the normal plan never waits for its dark copy
-  const dark = await darkPlan(url).catch(() => url);
+// the dark version is made once from the normal one, then kept too (keep saves it); the normal plan never waits for it
+async function showPlan(file, blob, darkBlob, keep) {
+  const url = URL.createObjectURL(blob), put = dark => { planUrls[file] = url; if (dark) planUrls[file + '|dark'] = dark; else delete planUrls[file + '|dark']; if (route() === 'property') render(); };
+  if (darkBlob) return put(URL.createObjectURL(darkBlob));
+  if (!isDark()) put();
+  let dark = url;
+  try { const b = await darkPlan(url); dark = URL.createObjectURL(b); if (keep) keep(b); } catch {}
   if (isDark()) put(dark); else planUrls[file + '|dark'] = dark;
 }
 async function loadPlan(file, dir = 'Receipts') {
   if (planUrls[file]) return; planUrls[file] = 'loading';
   const store = S.mode === 'graph' && window.caches ? await caches.open(PLAN_CACHE).catch(() => null) : null, key = planKey(file, dir);
+  const keepDark = b => store && store.put(key + '-dark', new Response(b)).catch(() => {});
   let kept = null;
-  try { const c = store && await store.match(key); if (c) { kept = await c.blob(); showPlan(file, kept); } } catch {}
+  try { const c = store && await store.match(key); if (c) { kept = await c.blob(); const d = await store.match(key + '-dark'); showPlan(file, kept, d && await d.blob(), keepDark); } } catch {}
   try {
     const r = await planFetch(file, dir); if (!r.ok) throw 0;
     const b = await r.blob();
     const same = kept && kept.size === b.size && await (async () => { const [x, y] = (await Promise.all([kept.arrayBuffer(), b.arrayBuffer()])).map(z => new Uint8Array(z)); return x.every((v, n) => v === y[n]); })();
     if (same) return;
-    if (store) await store.put(key, new Response(b)).catch(() => {});
-    kept = b; await showPlan(file, b);
+    if (store) { await store.delete(key + '-dark').catch(() => {}); await store.put(key, new Response(b)).catch(() => {}); }
+    kept = b; await showPlan(file, b, null, keepDark);
   } catch { if (!kept) { planUrls[file] = 'failed'; if (route() === 'property') render(); } }
 }
 function loadPlans() { for (const p of Object.values(((S.home || {}).house || {}).planImgs || {})) if (p && p.file) loadPlan(p.file, p.dir); }
