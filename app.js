@@ -919,7 +919,7 @@ function fileOwner(t) {
   return null;
 }
 function fileChips(t, files) {
-  return (files || []).map(f => `<span class="file-chip"><a href="${esc(fileHref(f))}" target="_blank" rel="noopener" title="Open ${esc(f.name)}${f.size ? ' · ' + esc(fmtSize(f.size)) : ''}">${DOCI}<span>${esc(f.name)}</span></a><button type="button" class="file-x" data-act="file-detach" data-t="${esc(t)}" data-fid="${esc(f.id)}" aria-label="Remove ${esc(f.name)}" title="Remove file">×</button></span>`).join('');
+  return (files || []).map(f => `<span class="file-chip${goneIds.has(f.id) ? ' gone' : ''}"><a href="${esc(fileHref(f))}" target="_blank" rel="noopener" title="Open ${esc(f.name)}${f.size ? ' · ' + esc(fmtSize(f.size)) : ''}">${DOCI}<span>${esc(f.name)}</span>${goneIds.has(f.id) ? '<em>Not in OneDrive</em>' : ''}</a><button type="button" class="file-x" data-act="file-detach" data-t="${esc(t)}" data-fid="${esc(f.id)}" aria-label="Remove ${esc(f.name)}" title="Remove file">×</button></span>`).join('');
 }
 const uploading = t => !!(S.uploading && S.uploading[t]);
 function filesHtml(t, files) {
@@ -996,32 +996,90 @@ async function uploadFile(file, label, dir) {
 }
 // once a day: check every attached file still opens. A file moved or renamed in OneDrive keeps its id, so only its link
 // is refreshed; one that was deleted and put back (new id) is found again by name in the Dashboard folder.
-const FILES_CHECK_KEY = 'household-finances-files-checked';
-async function checkFiles() {
-  try { if (localStorage.getItem(FILES_CHECK_KEY) === todayISO()) return; } catch {}
-  const recs = [], walk = o => { if (!o || typeof o !== 'object') return; if (Array.isArray(o.files)) recs.push(...o.files.filter(f => f && f.id)); for (const v of Object.values(o)) if (v && typeof v === 'object' && v !== o.files) walk(v); };
-  ['budget', 'insurance', 'home', 'mortgages', 'savings', 'pensions'].forEach(k => walk(S[k]));
-  if (!recs.length) { try { localStorage.setItem(FILES_CHECK_KEY, todayISO()); } catch {} return; }
-  let changed = 0, missing = 0;
+// Files that are gone for good are listed in a notice at the top of every page until you clear them or put them back.
+const FILES_CHECK_KEY = 'household-finances-files-check'; // { day, missing: [file ids] }, kept on this device
+let goneIds = new Set(), filesDay = '', filesBusy = false;
+try { const v = JSON.parse(localStorage.getItem(FILES_CHECK_KEY) || 'null'); if (v) { filesDay = v.day || ''; goneIds = new Set(v.missing || []); } localStorage.removeItem('household-finances-files-checked'); } catch {}
+function saveFilesCheck() { try { localStorage.setItem(FILES_CHECK_KEY, JSON.stringify({ day: filesDay, missing: [...goneIds] })); } catch {} }
+// every record that can hold files: [its fileOwner target, the record]
+function fileRecords() {
+  const ins = S.insurance || {}, h = S.home || {}, hs = h.house || {}, mo = S.mortgages || {}, out = [];
+  for (const k of ['house', ...(ins.vehicles || []).map(v => v.policyKey).filter(Boolean)]) (ins[k] || []).forEach((r, i) => out.push([`pol|${k}|${i}`, r]));
+  for (const [kind, arr] of [['item', h.items], ['svc', h.services], ['note', h.notes], ['hroom', hs.rooms], ['hjob', hs.jobs], ['mort', mo.items], ['prop', mo.properties], ['sav', (S.savings || {}).accounts], ['line', (S.budget || {}).items]])
+    for (const r of arr || []) out.push([`${kind}|${r.id}`, r]);
+  out.push(['energy|x', h.energy], ['solar', h.solar], ['hplan', hs.plans]);
+  return out.filter(([, r]) => r && Array.isArray(r.files) && r.files.length);
+}
+const goneFiles = () => goneIds.size ? fileRecords().flatMap(([t, r]) => r.files.filter(f => goneIds.has(f.id)).map(f => ({ t, f }))) : [];
+function goneBanner() {
+  const l = goneFiles().filter(x => !(G.viewer && x.t.startsWith('line|'))); if (!l.length) return '';
+  const one = l.length === 1;
+  return `<section class="banner gone-banner" aria-label="Documents no longer in OneDrive"><b>${one ? 'A document is' : l.length + ' documents are'} no longer in OneDrive</b>
+    <ul>${l.map(({ t, f }) => { const o = fileOwner(t); return `<li><span><b>${esc(f.name)}</b><small>${esc([...new Set([...(o ? o.dir.split('/') : []), o && o.label])].filter(Boolean).join(' › '))}${f.added ? ' · attached ' + esc(fmtDate(f.added)) : ''}</small></span><button type="button" class="btn small" data-act="gone-clear" data-t="${esc(t)}" data-fid="${esc(f.id)}" aria-label="${esc(f.name)} is no longer needed">No longer needed</button></li>`; }).join('')}</ul>
+    <p>Deleted by mistake? Restore it from the <a href="https://onedrive.live.com/?v=recyclebin" target="_blank" rel="noopener">OneDrive Recycle Bin</a>, then <button type="button" class="link-btn" data-act="gone-check" ${filesBusy ? 'disabled' : ''}>${filesBusy ? 'Checking…' : 'check again'}</button>.${one ? '' : ' <button type="button" class="link-btn" data-act="gone-clear" data-all="1">None of these are needed</button>'}</p></section>`;
+}
+// "No longer needed": the dead link comes off its card. The card itself stays.
+async function clearGone(t, fid) {
+  const l = goneFiles().filter(x => t == null || (x.t === t && x.f.id === fid)); if (!l.length) return;
+  for (const x of l) {
+    const o = fileOwner(x.t); if (!o) continue;
+    o.obj.files = o.obj.files.filter(f => f.id !== x.f.id); if (!o.obj.files.length) delete o.obj.files;
+    S[o.doc] = o.data; goneIds.delete(x.f.id);
+  }
+  saveFilesCheck(); refreshFiles();
+  try { await saveFin(); toast(l.length === 1 ? `Cleared. ${l[0].f.name} is no longer listed.` : `${l.length} documents cleared.`); } catch {}
+}
+async function checkFiles(now) {
+  if (filesBusy || (!now && filesDay === todayISO())) return;
+  filesBusy = true; if (now) render();
+  const gone = new Set(); let changed = 0, unsure = 0;
   try {
-    for (const f of recs) {
-      let r = await gfetch(`${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}?$select=id,name,webUrl,parentReference`);
+    for (const [t0, r0] of fileRecords()) for (const f0 of r0.files.slice()) {
+      const f = Object.assign({}, f0);
+      const r = await gfetch(`${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}?$select=id,name,webUrl,parentReference`);
       let j = r.ok ? await r.json() : null;
       if (!j && r.status === 404) { // look for it by name anywhere under the Dashboard folder
         const d = await dashFolder();
         const q = String(f.name).replace(/'/g, "''");
         const s = await gfetch(`${GRAPH}/drives/${d.driveId}/items/${d.id}/search(q='${encodeURIComponent(q)}')?$select=id,name,webUrl,parentReference,file`);
-        if (s.ok) j = ((await s.json()).value || []).find(x => x.file && x.name === f.name) || null;
-        if (!j) { missing++; continue; }
-      } else if (!j) continue; // offline or a passing error: try again tomorrow
+        if (!s.ok) { unsure++; if (goneIds.has(f.id)) gone.add(f.id); continue; } // couldn't look: don't call it gone
+        j = ((await s.json()).value || []).find(x => x.file && x.name === f.name) || null;
+        if (!j) { gone.add(f.id); continue; }
+      } else if (!j) { unsure++; if (goneIds.has(f.id)) gone.add(f.id); continue; } // a passing error
       if (j.id !== f.id || j.webUrl !== f.webUrl || j.name !== f.name) {
-        f.id = j.id; f.webUrl = j.webUrl; f.name = j.name; if (j.parentReference && j.parentReference.driveId) f.driveId = j.parentReference.driveId; changed++;
+        const o = fileOwner(t0), c = o && (o.obj.files || []).find(x => x.id === f.id); if (!c) continue; // the latest copy, in case it changed meanwhile
+        c.id = j.id; c.webUrl = j.webUrl; c.name = j.name; if (j.parentReference && j.parentReference.driveId) c.driveId = j.parentReference.driveId;
+        S[o.doc] = o.data; changed++;
       }
     }
-    if (changed) { render(); await saveFin(); }
-    try { localStorage.setItem(FILES_CHECK_KEY, todayISO()); } catch {}
-    if (missing) toast(`${missing} attached file${missing === 1 ? ' is' : 's are'} no longer in OneDrive. ${missing === 1 ? 'Its' : 'Their'} link${missing === 1 ? '' : 's'} won't open.`, true);
-  } catch {}
+    goneIds = gone; if (!unsure) filesDay = todayISO(); saveFilesCheck();
+    filesBusy = false; render();
+    if (changed) await saveFin();
+    if (now) toast(unsure ? 'Some documents couldn\'t be checked. Try again in a moment.' : gone.size ? 'Still not found in OneDrive.' : 'All documents are in OneDrive.', !!(unsure || gone.size));
+  } catch { if (now) toast('Couldn\'t check OneDrive. Check you\'re online and try again.', true); }
+  finally { if (filesBusy) { filesBusy = false; if (now) render(); } }
+}
+// Deleting a card. With documents attached it asks whether they go too; without any, the bin is simply pressed twice.
+// t: its fileOwner target; armed(): true once the second press has come; run(): takes the card out, saves, and returns the message.
+function deleteCard(t, armed, run) {
+  const own = fileOwner(t), files = ((own && own.obj.files) || []).filter(f => !goneIds.has(f.id)).map(f => Object.assign({}, f));
+  const go = async tail => { try { const m = await run(); if (m) toast(m + (tail || '')); } catch {} };
+  if (!files.length) { if (armed()) go(); return; }
+  S.armedDelete = null;
+  const n = files.length, same = () => { const o = fileOwner(t), ids = ((o && o.obj.files) || []).map(f => f.id); return files.every(f => ids.includes(f.id)); };
+  const moved = () => toast('This card changed while you were deciding, so nothing was deleted. Please try again.', true);
+  askDelete(own.label, files, async () => { // Yes: the documents first, so a card is never lost while its documents stay behind unnoticed
+    if (!same()) return moved();
+    toast('Deleting…');
+    for (const f of files) {
+      let ok = false;
+      try { const r = await gfetch(`${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}`, { method: 'DELETE' }); ok = r.ok || r.status === 404; } catch {}
+      if (!ok) { toast(`Couldn't delete ${f.name} from OneDrive, so the card has been kept. Check you're online and try again.`, true); render(); return; }
+      goneIds.add(f.id); saveFilesCheck();
+    }
+    if (!same()) return moved();
+    await go(` ${n === 1 ? 'Its document is' : `Its ${n} documents are`} in the OneDrive Recycle Bin.`);
+  }, () => same() ? go(` ${n === 1 ? 'Its document is' : 'Its documents are'} still in OneDrive › Dashboard › Documents.`) : moved());
 }
 let attachTarget = null;
 function startAttach(t) {
@@ -2537,6 +2595,7 @@ function render() {
   if (fw) banner = `<div class="banner feed-banner" role="status"><b>${esc(fw.short)}.</b> ${esc(fw.long)}</div>`;
   if (r === 'overview' && G.viewer) banner += '<div class="banner ro-banner" role="note"><b>View only.</b> You can see the Overview but not change it. The other tabs can be edited as usual.</div>';
   if (S.mode === 'local') banner = '<div class="banner">Not connected to OneDrive yet (the page still needs its Microsoft client ID, see SETUP.md). Changes are kept in this browser only.</div>';
+  banner += goneBanner();
   const qid = document.activeElement && SEARCH_IDS.includes(document.activeElement.id) ? document.activeElement.id : null;
   const selStart = qid ? document.activeElement.selectionStart : 0;
   main.dataset.view = r;
@@ -2721,7 +2780,17 @@ function closeSheets() {
     s.classList.add('out'); sheetMove(s).to(1, { done: () => { s.hidden = true; s.classList.remove('out'); } });
   });
 }
-let confirmFn = null;
+let confirmFn = null, delFns = null;
+function askDelete(label, files, yes, no) {
+  const one = files.length === 1;
+  $('#del-title').textContent = `Delete ${label}?`;
+  $('#del-body').textContent = one ? 'Do you want to delete its document from OneDrive too?' : `Do you want to delete its ${files.length} documents from OneDrive too?`;
+  $('#del-files').innerHTML = files.map(f => `<li>${DOCI}<span>${esc(f.name)}</span></li>`).join('');
+  $('#del-yes').textContent = one ? 'Yes, delete both' : 'Yes, delete them all';
+  $('#del-no').textContent = 'No, delete card only';
+  delFns = { yes, no }; openSheet('del-sheet');
+}
+for (const k of ['yes', 'no']) $('#del-' + k).addEventListener('click', () => { const f = delFns && delFns[k]; delFns = null; closeSheets(); if (f) f(); });
 function askConfirm(title, body, okLabel, fn) { $('#confirm-title').textContent = title; $('#confirm-body').textContent = body; $('#confirm-ok').textContent = okLabel; confirmFn = fn; openSheet('confirm-sheet'); }
 $('#confirm-ok').addEventListener('click', () => { const f = confirmFn; confirmFn = null; closeSheets(); if (f) f(); });
 document.querySelectorAll('.sheet-back').forEach(b => b.addEventListener('click', e => { if (e.target === b) closeSheets(); }));
@@ -3103,12 +3172,14 @@ document.addEventListener('click', async e => {
   if (el.tagName === 'SELECT' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return;
   const OV_WRITE = ['open-sync', 'clear-paid', 'open-add', 'edit-line', 'cycle-open', 'toggle-inc', 'inc-edit', 'toggle-paid'];
   if (ovLocked() && OV_WRITE.includes(act) && el.closest('#main')) { toast('The Overview is view only for you.'); return; }
-  const DELS = ['del-sav', 'del-pol','del-tri', 'del-pen', 'del-note', 'del-mort', 'del-over', 'del-deal', 'del-prop', 'del-ehist', 'del-item', 'del-sol'];
+  const DELS = ['del-sav', 'del-pol','del-tri', 'del-pen', 'del-note', 'del-mort', 'del-over', 'del-deal', 'del-prop', 'del-ehist', 'del-item', 'del-sol', 'hroom-del', 'hjob-del', 'hpaint-del'];
   if (S.armedDelete && !(DELS.includes(act) && [el.dataset.id, el.dataset.did].includes(S.armedDelete))) {
     const was = S.armedDelete; S.armedDelete = null;
     if (!DELS.includes(act) && was) render();
   }
   if (act !== 'bell' && act !== 'gear' && railPop && !el.closest('#rail-pop .pop-keep')) closePop();
+  const armedNow = () => { const did = el.dataset.did; if (S.armedDelete !== did) { S.armedDelete = did; render(); return false; } S.armedDelete = null; return true; };
+  const armedIn = ctx => { if (!ctx.armed) { ctx.armed = true; el.textContent = 'Tap again to delete'; return false; } return true; };
   if (act === 'go') {
     location.hash = '#' + el.dataset.r;
   } else if (act === 'en-kind') {
@@ -3161,12 +3232,8 @@ document.addEventListener('click', async e => {
     const nm = document.querySelector(`.mort-name[data-f="name"][data-id="${a.id}"]`); if (nm) { nm.focus(); nm.select(); }
     try { await saveFin('savings'); toast('Account added. Fill in its details.'); } catch {}
   } else if (act === 'del-sav') {
-    const did = el.dataset.did;
-    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
-    S.armedDelete = null;
-    const sv = savDoc(); const a = sv.accounts.find(x => x.id === el.dataset.id);
-    sv.accounts = sv.accounts.filter(x => x.id !== el.dataset.id); S.savings = sv; render();
-    try { await saveFin('savings'); toast(a && a.files && a.files.length ? 'Account deleted. Its files are still in OneDrive › Dashboard › Documents.' : 'Account deleted.'); } catch {}
+    const id = el.dataset.id;
+    deleteCard('sav|' + id, armedNow, async () => { const sv = savDoc(); sv.accounts = sv.accounts.filter(x => x.id !== id); S.savings = sv; render(); await saveFin(); return 'Account deleted.'; });
   } else if (act === 'sav-for') {
     S.savFor = el.dataset.v === '*' ? null : el.dataset.v; render();
   } else if (act === 'go-sav') {
@@ -3202,14 +3269,9 @@ document.addEventListener('click', async e => {
     const nm = document.querySelector(`.mort-name[data-id="${pr.id}"]`); if (nm) { nm.focus(); nm.select(); }
     try { await saveFin('mortgages'); toast('Property added. Give it a name, then add its loans.'); } catch {}
   } else if (act === 'del-prop') {
-    const mo = mortDoc();
-    if (mo.items.some(x => x.propertyId === el.dataset.id)) { toast('Delete its loans first, or move them to another property.', true); return; }
-    const did = el.dataset.did;
-    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
-    S.armedDelete = null;
-    const pr = mo.properties.find(x => x.id === el.dataset.id);
-    mo.properties = mo.properties.filter(x => x.id !== el.dataset.id); S.mortgages = mo; render();
-    try { await saveFin('mortgages'); toast(pr && pr.files && pr.files.length ? 'Property deleted. Its files are still in OneDrive › Dashboard › Documents.' : 'Property deleted.'); } catch {}
+    const id = el.dataset.id;
+    if (mortDoc().items.some(x => x.propertyId === id)) { toast('Delete its loans first, or move them to another property.', true); return; }
+    deleteCard('prop|' + id, armedNow, async () => { const mo = mortDoc(); mo.properties = mo.properties.filter(x => x.id !== id); S.mortgages = mo; render(); await saveFin(); return 'Property deleted.'; });
   } else if (act === 'deal-new') {
     openDeal(el.dataset.id);
   } else if (act === 'stmt-open') {
@@ -3223,12 +3285,8 @@ document.addEventListener('click', async e => {
     m[key] = (m[key] || []).filter(x => x.id !== el.dataset.oid); S.mortgages = mo; render();
     try { await saveFin('mortgages'); toast(act === 'del-over' ? 'Overpayment deleted.' : 'Deal removed from the history.'); } catch {}
   } else if (act === 'del-mort') {
-    const did = el.dataset.did;
-    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
-    S.armedDelete = null;
-    const mo = mortDoc(); const m = (mo.items || []).find(x => x.id === el.dataset.id);
-    mo.items = (mo.items || []).filter(x => x.id !== el.dataset.id); S.mortgages = mo; render();
-    try { await saveFin('mortgages'); toast(m && m.files && m.files.length ? 'Mortgage deleted. Its files are still in OneDrive › Dashboard › Documents.' : 'Mortgage deleted.'); } catch {}
+    const id = el.dataset.id;
+    deleteCard('mort|' + id, armedNow, async () => { const mo = mortDoc(); mo.items = (mo.items || []).filter(x => x.id !== id); S.mortgages = mo; render(); await saveFin(); return 'Mortgage deleted.'; });
   } else if (act === 'coll') {
     setColl(el.dataset.k, el.getAttribute('aria-expanded') === 'true'); render();
   } else if (act === 'hroom-add') {
@@ -3237,11 +3295,8 @@ document.addEventListener('click', async e => {
     const nm = document.querySelector(`[data-act="hroom-f"][data-id="${r.id}"][data-f="name"]`); if (nm) nm.focus();
     try { await saveHome(); toast('Room added. Give it a name.'); } catch {}
   } else if (act === 'hroom-del' || act === 'hjob-del') {
-    const did = el.dataset.did;
-    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
-    S.armedDelete = null; const h = houseDoc(), k = act === 'hroom-del' ? 'rooms' : 'jobs';
-    h.house[k] = h.house[k].filter(x => x.id !== el.dataset.id); if (k === 'rooms') setPick('property', null); S.home = h; render();
-    try { await saveHome(); toast(k === 'rooms' ? 'Room deleted.' : 'Job deleted.'); } catch {}
+    const id = el.dataset.id, room = act === 'hroom-del', k = room ? 'rooms' : 'jobs';
+    deleteCard(`${room ? 'hroom' : 'hjob'}|${id}`, armedNow, async () => { const h = houseDoc(); h.house[k] = h.house[k].filter(x => x.id !== id); if (room) setPick('property', null); S.home = h; render(); await saveHome(); return room ? 'Room deleted.' : 'Job deleted.'; });
   } else if (act === 'hpaint-add') {
     const h = houseDoc(); h.house.paints.push({ id: uid() }); S.home = h; render();
     try { await saveHome(); toast('Paint added. Fill in its details.'); } catch {}
@@ -3264,12 +3319,8 @@ document.addEventListener('click', async e => {
     const nm = document.querySelector(`.note-name[data-id="${n.id}"]`); if (nm) nm.focus();
     try { await saveHome(); toast('Card added. Give it a name.'); } catch {}
   } else if (act === 'del-item') {
-    const did = el.dataset.did;
-    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
-    S.armedDelete = null;
-    const h = clone(S.home) || {}; const it = (h.items || []).find(x => x.id === el.dataset.id);
-    h.items = (h.items || []).filter(x => x.id !== el.dataset.id); setPick('home', null); S.home = h; render();
-    try { await saveHome(); toast(it && it.files && it.files.length ? 'Item deleted. Its files are still in OneDrive › Dashboard › Documents.' : 'Item deleted.'); } catch {}
+    const id = el.dataset.id;
+    deleteCard('item|' + id, armedNow, async () => { const h = clone(S.home) || {}; h.items = (h.items || []).filter(x => x.id !== id); setPick('home', null); S.home = h; render(); await saveHome(); return 'Item deleted.'; });
   } else if (act === 'home-hide' || act === 'home-show') {
     const hid = new Set((S.layout && S.layout.homeHidden) || []); const id = el.dataset.id;
     if (act === 'home-hide') { hid.add(id); setPick('home', null); } else hid.delete(id);
@@ -3313,15 +3364,14 @@ document.addEventListener('click', async e => {
     S.home = h; render();
     try { await saveHome(); toast('Earlier tariff deleted.'); } catch {}
   } else if (act === 'del-note') {
-    const did = el.dataset.did;
-    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
-    S.armedDelete = null;
-    const h = clone(S.home) || {}; const n = (h.notes || []).find(x => x.id === el.dataset.id);
-    h.notes = (h.notes || []).filter(x => x.id !== el.dataset.id); setColl(did, false);
-    S.home = h; render();
-    try { await saveHome(); toast(n && n.files && n.files.length ? 'Section deleted. Its files are still in OneDrive › Dashboard › Documents.' : 'Section deleted.'); } catch {}
+    const id = el.dataset.id;
+    deleteCard('note|' + id, armedNow, async () => { const h = clone(S.home) || {}; h.notes = (h.notes || []).filter(x => x.id !== id); setColl('note:' + id, false); S.home = h; render(); await saveHome(); return 'Section deleted.'; });
   } else if (act === 'file-attach') {
     startAttach(el.dataset.t);
+  } else if (act === 'gone-clear') {
+    clearGone(el.dataset.all ? null : el.dataset.t, el.dataset.fid);
+  } else if (act === 'gone-check') {
+    checkFiles(true);
   } else if (act === 'file-detach') {
     detachFile(el);
   } else if (act === 'theme') {
@@ -3333,12 +3383,9 @@ document.addEventListener('click', async e => {
   } else if (act === 'item-yrs') {
     const from = $('#item-purchased').value || todayISO(); $('#item-expiry').value = addMonths(from, 12 * Number(el.dataset.n));
   } else if (act === 'item-del' || act === 'svc-del') {
-    const ctx = act === 'item-del' ? itemCtx : svcCtx; if (!ctx || !ctx.id) return;
-    if (!ctx.armed) { ctx.armed = true; el.textContent = 'Tap again to delete'; return; }
-    const h = clone(S.home) || {};
-    if (act === 'item-del') { h.items = (h.items || []).filter(i => i.id !== ctx.id); setPick('home', null); } else h.services = (h.services || []).filter(s => s.id !== ctx.id);
-    S.home = h; itemCtx = svcCtx = null; closeSheets(); render();
-    try { await saveHome(); toast(act === 'item-del' ? 'Item deleted.' : 'Service deleted.'); } catch {}
+    const item = act === 'item-del', ctx = item ? itemCtx : svcCtx; if (!ctx || !ctx.id) return;
+    const id = ctx.id, k = item ? 'items' : 'services';
+    deleteCard(`${item ? 'item' : 'svc'}|${id}`, () => armedIn(ctx), async () => { const h = clone(S.home) || {}; h[k] = (h[k] || []).filter(x => x.id !== id); if (item) setPick('home', null); S.home = h; itemCtx = svcCtx = null; closeSheets(); render(); await saveHome(); return item ? 'Item deleted.' : 'Service deleted.'; });
   } else if (act === 'open-add') {
     openTxSheet(null);
   } else if (act === 'inc-edit') {
@@ -3353,10 +3400,8 @@ document.addEventListener('click', async e => {
     openLine(el.dataset.id);
   } else if (act === 'line-del') {
     if (!lineCtx || !lineCtx.id) return;
-    if (!lineCtx.armed) { lineCtx.armed = true; el.textContent = 'Tap again to delete'; return; }
-    const b = clone(S.budget); b.items = b.items.filter(i => i.id !== lineCtx.id);
-    S.budget = b; lineCtx = null; closeSheets(); render();
-    try { await saveFin('budget'); toast('Budget line deleted.'); } catch {}
+    const ctx = lineCtx, id = ctx.id;
+    deleteCard('line|' + id, () => armedIn(ctx), async () => { const b = clone(S.budget); b.items = b.items.filter(i => i.id !== id); S.budget = b; lineCtx = null; closeSheets(); render(); await saveFin(); return 'Budget line deleted.'; });
   } else if (act === 'open-sync') {
     const a = S.account, bal = currentBalance();
     $('#sync-status').textContent = bal ? `Balance ${money(bal.value)} · ${balLine(bal)}.${bal.source === 'feed' ? ` Payments still pending at ${LBL('bank')} only reach the feed once they clear (often 1–3 working days), so the app’s available balance can be lower.` : ''}${S.feed ? ' The feed updates each morning; a balance you enter here is used until the next reading after it.' : ''}` : 'No balance set yet.';
@@ -3394,13 +3439,8 @@ document.addEventListener('click', async e => {
     S.insurance = ins; render();
     try { await saveFin('insurance'); toast('Charge deleted.'); } catch {}
   } else if (act === 'del-pol') {
-    const did = el.dataset.did;
-    if (S.armedDelete !== did) { S.armedDelete = did; render(); return; }
-    S.armedDelete = null;
-    const ins = clone(S.insurance) || {};
-    (ins[el.dataset.key] || []).splice(Number(el.dataset.idx), 1);
-    S.insurance = ins; render();
-    try { await saveFin('insurance'); toast('Policy deleted.'); } catch {}
+    const { key, idx } = el.dataset;
+    deleteCard(`pol|${key}|${idx}`, armedNow, async () => { const ins = clone(S.insurance) || {}; (ins[key] || []).splice(Number(idx), 1); S.insurance = ins; render(); await saveFin(); return 'Policy deleted.'; });
   } else if (act === 'close-sheet') { closeSheets();
   } else if (act === 'toggle-paid') {
     const it = items().find(i => i.id === el.dataset.id); if (!it) return;

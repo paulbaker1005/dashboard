@@ -370,6 +370,15 @@ tr.editing td{background:var(--accent-soft)}
 .file-x{border:0;background:transparent;color:var(--muted);padding:2px 9px 2px 5px;font-size:15px;line-height:1;min-height:24px;border-radius:999px;cursor:pointer}
 .file-x:hover{color:var(--bad)}
 .file-x.armed{color:var(--bad);font-size:12px;font-weight:600}
+.file-chip.gone{border-color:var(--bad)}.file-chip.gone a span{text-decoration:line-through;color:var(--muted)}.file-chip em{font-style:normal;font-weight:600;color:var(--bad);white-space:nowrap}
+.banner.gone-banner{border:1px solid var(--bad);background:var(--bad-soft);color:var(--fg)}
+.gone-banner ul{list-style:none;margin:6px 0;padding:0}
+.gone-banner li{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:6px 0}
+.gone-banner li>span{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}.gone-banner small{display:block;color:var(--muted)}
+.gone-banner p{margin:4px 0 0}.gone-banner a{color:inherit;text-decoration:underline}
+.del-files{list-style:none;margin:0 0 16px;padding:0;font-size:13px}.del-files li{display:flex;gap:8px;padding:4px 0;overflow-wrap:anywhere}.del-files svg{flex:none;margin-top:3px;color:var(--muted)}.del-files span{min-width:0}
+.del-acts{flex-wrap:wrap}
+@media (max-width:699px){.del-acts{flex-direction:column-reverse}.del-acts .btn{justify-content:center;min-height:44px}}
 .file-add{display:inline-flex;align-items:center;gap:5px;border:1px dashed var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:3px 10px 3px 8px;font-size:12px;font-weight:500;cursor:pointer}
 .file-add svg{width:13px;height:13px}
 .file-add:hover{color:var(--fg);border-color:var(--muted)}
@@ -1179,8 +1188,22 @@ body::before{background:var(--bg)}
   </div>
 </div>
 
+<!-- Delete a card that has documents attached -->
+<div class="sheet-back" id="del-sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="del-title" aria-describedby="del-body">
+    <h3 id="del-title">Delete this card?</h3>
+    <p class="note" id="del-body"></p>
+    <ul class="del-files" id="del-files"></ul>
+    <div class="sheet-actions del-acts">
+      <button type="button" class="btn" data-act="close-sheet">Cancel</button>
+      <button type="button" class="btn" id="del-no">No, delete card only</button>
+      <button type="button" class="btn danger" id="del-yes">Yes, delete both</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-16h"></script>
+<script src="app.js?v=2026-12-17a"></script>
 </body>
 </html>
