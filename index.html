@@ -89,7 +89,8 @@ button{cursor:pointer}
 .btn:disabled{opacity:.5;cursor:default}
 
 main{padding-block:20px 24px}
-.foot{display:flex;gap:10px;justify-content:center;align-items:center;padding-block:4px 120px;color:var(--muted);font-size:13px}
+.gear-m{display:none}@media (max-width:1023px){.gear-m{display:inline-flex}}
+.foot{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;align-items:center;padding-block:4px 120px;color:var(--muted);font-size:13px}
 .link-btn{border:0;background:none;color:var(--muted);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit;padding:0}
 .link-btn:hover{color:var(--fg)}
 .tile-btn{align-self:flex-start;margin-top:6px;border:1px solid currentColor;background:transparent;color:inherit;border-radius:8px;padding:3px 12px;font-size:12px;font-weight:600;opacity:.9}
@@ -807,7 +808,12 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
   .bn-glow{position:absolute;left:50%;top:2px;width:54px;height:26px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--tab-c) 60%,transparent),transparent);filter:blur(5px);opacity:.9}
   .bn-beam{position:absolute;left:50%;top:12px;width:76px;height:62px;transform:translateX(-50%);background:radial-gradient(55% 90% at 50% 0,color-mix(in srgb,var(--tab-c) 26%,transparent),transparent 75%)}
   .bn-track{--tab-c:var(--accent)}
-  .rail-pop{display:none!important}
+  /* Settings on a phone: the colour button moves inside it, and the cog takes its place in the header */
+  .top #theme-btn{display:none}
+  .rail-pop{display:block;position:fixed;z-index:13;left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));top:calc(env(safe-area-inset-top,0px) + 60px);max-width:440px;margin-left:auto;max-height:calc(100vh - 160px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));max-height:calc(100dvh - 160px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px}
+  .rail-pop[hidden]{display:none}
+  .rail-pop .btn{min-height:44px;align-items:center}
+  .pop-shade{position:fixed;inset:0;z-index:12;background:rgba(2,6,14,.35)}
   .drawer-f{display:none}
   main.wrap{padding-bottom:12px}
 }
@@ -911,7 +917,7 @@ body::before{background:var(--bg)}
 
 </head>
 <body>
-<script src="lock.js?v=2026-12-07g"></script>
+<script src="lock.js?v=2026-12-18a"></script>
 <!-- desktop (1024px and wider): a glass menu rail on the left; the details panel docks on the right (see .drawer) -->
 <aside class="rail" id="rail" aria-label="Menu">
   <button type="button" class="rail-toggle" id="rail-toggle" data-act="rail" aria-label="Expand the menu" aria-expanded="false" title="Expand the menu"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -929,6 +935,7 @@ body::before{background:var(--bg)}
     <div class="hdr-due" id="hdr-due" aria-label="Coming up" hidden></div>
     <button type="button" class="theme-btn vals-btn" data-act="hide-vals" aria-label="Hide values" aria-pressed="false"></button>
     <button type="button" class="theme-btn" id="theme-btn" data-act="theme" aria-label="Colour mode"></button>
+    <button type="button" class="theme-btn gear-m" data-act="gear" aria-label="Settings" aria-expanded="false" title="Settings"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
   <div class="kpi-strip" id="kpi-strip" aria-hidden="true"></div>
 </header>
@@ -937,16 +944,12 @@ body::before{background:var(--bg)}
 
 <footer class="wrap foot">
   <span id="sync-state"></span>
-  <span aria-hidden="true" id="sync-sep" hidden>·</span>
-  <button type="button" class="link-btn" data-act="go" data-r="documents">All documents</button>
-  <span aria-hidden="true">·</span>
-  <button type="button" class="link-btn" data-act="backup" id="backup-btn">Download backup</button>
-  <span aria-hidden="true" id="backup-sep">·</span>
-  <label class="link-btn" for="import-file">Restore a backup</label>
+  <!-- the page's actions live in Settings (the cog); these are the parts Settings works through -->
+  <span id="foot-acts" hidden>
+    <button type="button" data-act="signout" id="signout-btn" hidden>Sign out</button>
+  </span>
   <input id="import-file" type="file" accept=".json,application/json" hidden>
   <input id="attach-file" type="file" accept="application/pdf,image/*,.heic,.doc,.docx,.xls,.xlsx,.txt" multiple hidden>
-  <span aria-hidden="true" id="signout-sep" hidden>·</span>
-  <button type="button" class="link-btn" data-act="signout" id="signout-btn" hidden>Sign out</button>
 </footer>
 
 <!-- phones and tablets: glass tab bar along the bottom; scrolls sideways, with a raised notch and glow over the open tab -->
@@ -1224,6 +1227,6 @@ body::before{background:var(--bg)}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-17g"></script>
+<script src="app.js?v=2026-12-18a"></script>
 </body>
 </html>

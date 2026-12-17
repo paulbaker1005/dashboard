@@ -116,15 +116,14 @@
     } else if (recent()) unlock();
   });
 
-  // "Turn on / off Face ID lock" link at the bottom of the page
+  // "Turn on / off Face ID lock": Settings shows it and presses this button
   document.addEventListener('DOMContentLoaded', () => {
     if (!supported) return;
-    const foot = document.querySelector('footer'); if (!foot) return;
-    const sep = document.createElement('span'); sep.setAttribute('aria-hidden', 'true'); sep.textContent = '·';
+    const foot = document.getElementById('foot-acts'); if (!foot) return;
     const link = document.createElement('button');
-    link.type = 'button'; link.className = 'link-btn';
+    link.type = 'button'; link.id = 'lock-link';
     link.textContent = (id ? 'Turn off ' : 'Turn on ') + LOCK;
     link.onclick = id ? turnOff : turnOn;
-    foot.append(sep, link);
+    foot.append(link);
   });
 })();

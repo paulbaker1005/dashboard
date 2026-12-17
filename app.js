@@ -95,7 +95,7 @@ function writeDoc() {
 }
 const saveFin = () => writeDoc();
 
-function setSync(t) { const el = $('#sync-state'); if (el) { el.textContent = t; $('#sync-sep').hidden = !t; } }
+function setSync(t) { const el = $('#sync-state'); if (el) el.textContent = t; }
 const itemUrl = () => `${GRAPH}/drives/${G.driveId}/items/${G.itemId}`;
 function setFile(driveId, itemId) { G.driveId = driveId; G.itemId = itemId; try { localStorage.setItem(FILE_KEY, JSON.stringify({ driveId, itemId })); } catch {} }
 async function token() {
@@ -2816,7 +2816,7 @@ function showSetup() {
   S.mode = 'setup';
   screen(`<h2>Connect your data file</h2>
     <p class="muted">Signed in as <b>${esc((G.account && G.account.username) || '')}</b>. No data file was found at <code>OneDrive › ${esc(CONFIG.filePath.replace(/\//g, ' › '))}</code>.</p>
-    <div class="gate-opt"><h3>This is my dashboard</h3><p class="muted">Create the data file in your OneDrive. Then use <b>Restore a backup</b> at the bottom of the page to bring your figures in.</p>
+    <div class="gate-opt"><h3>This is my dashboard</h3><p class="muted">Create the data file in your OneDrive. Then use <b>Restore a backup</b> in Settings (the cog) to bring your figures in.</p>
       <button class="btn primary" data-act="setup-create">Create data file</button></div>
     <div class="gate-opt"><h3>Someone shared it with me</h3><p class="muted">Paste the OneDrive sharing link you were sent for <b>finances-data.json</b> (or its folder).</p>
       <div class="gate-row"><input id="setup-link" type="url" placeholder="https://1drv.ms/…" aria-label="Sharing link"><button class="btn" data-act="setup-link">Open shared file</button></div></div>
@@ -3411,22 +3411,31 @@ function paintPop() {
       ${who || sync ? `<div class="pop-acct">${who ? `<b>${esc(who)}</b>` : ''}${sync ? `<span>${esc(sync)}</span>` : ''}</div>` : ''}
       <div class="pop-sec">Display</div>
       <button type="button" class="pop-sw pop-keep" data-act="hide-vals" role="switch" aria-checked="${hideVals}"><span>Hide values<small>£ figures on Overview, Savings, Mortgage and Pension show as £xxx</small></span><span class="sw${hideVals ? ' on' : ''}"></span></button>
+      <button type="button" class="pop-sw pop-keep" data-act="theme-next"><span>Colour mode<small>Press to change: light, dark or auto (follows this device)</small></span><b>${{ light: 'Light', dark: 'Dark', auto: 'Auto' }[getTheme()]}</b></button>
+      <div class="pop-sec">Your data</div>
+      <div class="pop-acts"><button class="btn" data-act="go" data-r="documents">All documents</button><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label>${$('#lock-link') ? `<button class="btn" data-act="lock-link">${esc($('#lock-link').textContent)}</button>` : ''}</div>
       <div class="pop-sec">Scheduled jobs</div>
       <div class="pop-jobs">${JOBS().map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs). Use Change times below to move them. Retries (${esc(jobTimes('daily').retries.join(', '))}) stop once that day's figures are saved. ${schedNote()}</small></div>${schedEditor()}
-      <div class="pop-sec">Your data</div>
-      <div class="pop-acts"><button class="btn" data-act="go" data-r="documents">All documents</button><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label></div>
       ${G.account ? '<div class="pop-acts pop-out"><button class="btn danger" data-act="signout">Sign out</button></div>' : ''}`;
   }
-  p.hidden = false; p.classList.remove('out');
-  { const b = $('#' + railPop + '-btn'); if (b) { const r = b.getBoundingClientRect(); p.style.transformOrigin = `-10px ${r.top + r.height / 2 - p.offsetTop}px`; } } // grows out of the button that opened it
+  p.hidden = false; p.classList.remove('out'); popShade(true);
+  if (COG_BOX.matches) p.style.transformOrigin = '100% 0'; else { const b = $('#' + railPop + '-btn'); if (b) { const r = b.getBoundingClientRect(); p.style.transformOrigin = `-10px ${r.top + r.height / 2 - p.offsetTop}px`; } } // grows out of the button that opened it
   popMove.to(0, { response: .28 });
-  ['bell', 'gear'].forEach(k => { const b = $('#' + k + '-btn'); if (b) b.setAttribute('aria-expanded', String(railPop === k)); });
+  ['bell', 'gear'].forEach(k => { document.querySelectorAll(`[data-act="${k}"]`).forEach(b => b.setAttribute('aria-expanded', String(railPop === k))); });
+}
+// on a phone the page behind is shaded, so a tap outside only closes the box and never presses what's under it
+const COG_BOX = matchMedia('(max-width:1023px)');
+function popShade(on) {
+  let s = $('#pop-shade');
+  if (on && COG_BOX.matches) { if (!s) { s = document.createElement('div'); s.id = 'pop-shade'; s.className = 'pop-shade'; s.addEventListener('click', () => closePop()); document.body.append(s); } }
+  else if (s) s.remove();
 }
 function closePop() {
+  popShade(false);
   railPop = null; const p = $('#rail-pop'); if (p && !p.hidden) { p.classList.add('out'); popMove.to(1, { response: .24, done: () => { p.hidden = true; p.classList.remove('out'); p.innerHTML = ''; } }); }
-  ['bell', 'gear'].forEach(k => { const b = $('#' + k + '-btn'); if (b) b.setAttribute('aria-expanded', 'false'); });
+  ['bell', 'gear'].forEach(k => { document.querySelectorAll(`[data-act="${k}"]`).forEach(b => b.setAttribute('aria-expanded', 'false')); });
 }
-document.addEventListener('pointerdown', e => { if (railPop && !e.target.closest('#rail-pop,#bell-btn,#gear-btn')) closePop(); });
+document.addEventListener('pointerdown', e => { if (railPop && !e.target.closest('#rail-pop,#pop-shade,[data-act="bell"],[data-act="gear"]')) closePop(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && railPop) closePop(); });
 window.addEventListener('hashchange', closePop);
 { const t = $('#rail-toggle'), open = document.documentElement.classList.contains('rail-open');
@@ -3656,8 +3665,10 @@ document.addEventListener('click', async e => {
     checkFiles(true);
   } else if (act === 'file-detach') {
     detachFile(el);
-  } else if (act === 'theme') {
-    setTheme({ light: 'dark', dark: 'auto', auto: 'light' }[getTheme()]); // Light → Dark → Auto → Light
+  } else if (act === 'lock-link') {
+    $('#lock-link').click(); // made by lock.js
+  } else if (act === 'theme' || act === 'theme-next') {
+    setTheme({ light: 'dark', dark: 'auto', auto: 'light' }[getTheme()]); if (railPop === 'gear') paintPop(); // Light → Dark → Auto → Light
   } else if (act === 'item-edit') {
     openItem(el.dataset.id);
   } else if (act === 'svc-edit') {
@@ -3771,7 +3782,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'setup-create') {
     el.disabled = true; setupMsg('Creating your data file in OneDrive…');
     try { await createOwnFile(); S.mode = 'graph'; S.feedDone = true; S.loadedFin = S.loadedMonths = true; setSync('Saved to OneDrive'); render();
-      toast('Data file created. Use Restore a backup at the bottom to bring in your data.'); }
+      toast('Data file created. Use Restore a backup in Settings (the cog) to bring in your data.'); }
     catch (e) { el.disabled = false; setupMsg('Couldn\'t create the file (' + (e.status || e.code) + '). Check you\'re signed in to the right account and try again.', true); }
   } else if (act === 'setup-link') {
     const link = $('#setup-link').value; if (!/^https:\/\//.test(link.trim())) { setupMsg('Paste the full sharing link, starting https://', true); return; }
@@ -4008,7 +4019,7 @@ async function boot() {
     return;
   }
   try { sessionStorage.removeItem(AUTO_KEY); if (G.account.username) localStorage.setItem(HINT_KEY, G.account.username); } catch {}
-  $('#signout-btn').hidden = $('#signout-sep').hidden = false;
+  $('#signout-btn').hidden = false;
   loadLocal(); loadFeedLocal(); // show the last copy straight away while OneDrive loads
   try {
     const saved = JSON.parse(localStorage.getItem(FILE_KEY) || 'null');
