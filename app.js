@@ -42,7 +42,7 @@ const CONFIG = {
   filePath: 'Dashboard/finances-data.json',                 // in your OneDrive
   scopes: ['Files.ReadWrite.All']                            // needed to open a file someone shared with you
 };
-const DOCS = ['budget', 'account', 'insurance', 'pensions', 'paid', 'home', 'layout', 'mortgages', 'savings'];
+const DOCS = ['budget', 'account', 'insurance', 'pensions', 'paid', 'home', 'layout', 'mortgages', 'savings', 'bin']; // bin: cards deleted in the last 30 days
 const LS_KEY = 'household-finances-cache-v1', FILE_KEY = 'household-finances-file-v1';
 // which Microsoft account signed in on this device, so the page can sign it back in by itself (kept only on this device)
 const HINT_KEY = 'household-finances-signin-hint', AUTO_KEY = 'household-finances-auto-signin';
@@ -80,6 +80,7 @@ function applyData(d) {
   if (d && d.kind === 'household-finances-data') S.extra = Object.fromEntries(Object.entries(d).filter(([k]) => !known.has(k)));
   S.paid = (d && d.paid) || S.paid || { months: {} };
   S.months = (d && d.months) || {};
+  if (d && d.kind === 'household-finances-data' && !d.bin) S.bin = [];
  
 }
 function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(snapshot())); } catch {} }
@@ -661,6 +662,8 @@ function renewals() {
   const hsx = (hm.house) || {}, hf = hsx.facts || {}, nhb = nhbcEnd(hf);
   if (nhb && daysUntil(nhb) >= -30) out.push({ rid: 'house:nhbc', label: 'NHBC warranty ends', detail: hf.name || 'The house', date: nhb, days: daysUntil(nhb), kind: 'nhbc' });
   for (const j of hsx.jobs || []) { const nx = jobNext(j); if (nx && daysUntil(nx) >= -60) out.push({ rid: 'house:job:' + j.id, label: j.what || 'House job', detail: j.who || 'Maintenance', date: nx, days: daysUntil(nx), kind: 'house' }); }
+  const dd = docsDone().sort(); // documents whose keep-until date has passed: one line for all of them
+  if (dd.length) { const date = dd[dd.length - 1]; out.push({ rid: 'docs', label: `${dd.length} document${dd.length === 1 ? '' : 's'} can be deleted`, detail: 'Keep-until date passed', date, days: daysUntil(date), lead: 0, kind: 'docs', tag: 'review' }); }
   out.forEach(r => { if (r.lead == null) r.lead = DUE_LEAD[r.kind] || DUE_LEAD.other; }); // a mortgage rate ending shows 100 days ahead
   return out.sort((a, b) => a.days - b.days);
 }
@@ -680,6 +683,7 @@ const idPeople = ins => {
   return out;
 };
 function dueAction(r) {
+  if (r.kind === 'docs') return 'data-act="go" data-r="documents"';
   if (r.kind === 'id') return 'data-act="go" data-r="insurance"';
   if (r.kind === 'nhbc' || r.kind === 'house') return `data-act="go-pick" data-r="property" data-p="property" data-k="${r.kind === 'nhbc' ? 'facts' : 'log'}"`;
   if (r.kind === 'energy') return 'data-act="go-pick" data-r="home" data-p="home" data-k="b:energy" data-c="home-energy"';
@@ -713,7 +717,7 @@ function renderDue() {
   if (!due.length) { el.innerHTML = ''; return; }
   const short = l => l.replace('Car insurance', 'Car ins.').replace('Warranty · ', '').replace(' · ', ' ');
   const shown = due.slice(0, 3);
-  el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<span class="due-item ${r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : ''}"><button class="due-pill" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(when(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></span>`).join('')
+  el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<span class="due-item ${r.tag ? '' : r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : ''}"><button class="due-pill" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(r.tag || when(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></span>`).join('')
     + (due.length > shown.length ? `<span class="due-more" title="${esc(due.slice(3).map(r => r.label + ' ' + fmtDate(r.date)).join(', '))}">+${due.length - shown.length}</span>` : '');
 }
 // a car's battery from ev-status.json (the 7pm EV job): the car's "ev" field in the data file names its entry there
@@ -1059,18 +1063,66 @@ async function checkFiles(now) {
   } catch { if (now) toast('Couldn\'t check OneDrive. Check you\'re online and try again.', true); }
   finally { if (filesBusy) { filesBusy = false; if (now) render(); } }
 }
+// the list a deletable card sits in: { doc, data, list, at }. data is a copy to change and save; at is its place (-1: not there)
+const REC_KEYS = { item: 'items', svc: 'services', note: 'notes', hroom: 'rooms', hjob: 'jobs', mort: 'items', prop: 'properties' };
+function recList(t) {
+  const [kind, a, b] = String(t).split('|'), k = REC_KEYS[kind]; let doc, data, box;
+  if (kind === 'pol') { data = clone(S.insurance) || {}; const list = data[a] = data[a] || []; return { doc: 'insurance', data, list, at: list[Number(b)] ? Number(b) : -1 }; }
+  if (kind === 'sav') { data = savDoc(); return { doc: 'savings', data, list: data.accounts, at: data.accounts.findIndex(x => x.id === a) }; }
+  if (kind === 'line') { data = clone(S.budget) || {}; data.items = data.items || []; return { doc: 'budget', data, list: data.items, at: data.items.findIndex(x => x.id === a) }; }
+  if (kind === 'item' || kind === 'svc' || kind === 'note') { doc = 'home'; box = data = clone(S.home) || {}; }
+  else if (kind === 'hroom' || kind === 'hjob') { doc = 'home'; data = houseDoc(); box = data.house; }
+  else if (kind === 'mort' || kind === 'prop') { doc = 'mortgages'; box = data = mortDoc(); }
+  else return null;
+  box[k] = box[k] || []; return { doc, data, list: box[k], at: box[k].findIndex(x => x.id === a) };
+}
+// Deleted cards are kept in the data file for 30 days (about as long as OneDrive's Recycle Bin), so they can be put back.
+const BIN_DAYS = 30;
+const binList = () => (S.bin || []).filter(b => b && b.rec && daysUntil(b.at) >= -BIN_DAYS && !(G.viewer && String(b.t).startsWith('line|')));
+function toBin(t, label, gone) {
+  const l = recList(t); if (!l || l.at < 0) return null;
+  const e = { id: uid(), t, idx: l.at, at: todayISO(), label, rec: l.list[l.at], gone: gone.map(f => f.id) };
+  S.bin = [e, ...(S.bin || []).filter(b => b && daysUntil(b.at) >= -BIN_DAYS)]; return e;
+}
+let puttingBack = false;
+async function putBack(id) {
+  const e = (S.bin || []).find(b => b.id === id); if (!e || puttingBack) return;
+  puttingBack = true;
+  try {
+    const rec = clone(e.rec), lost = [], docs = (e.gone || []).length;
+    if (docs) toast('Putting it back…');
+    for (const f of rec.files || []) if ((e.gone || []).includes(f.id)) { // out of the OneDrive Recycle Bin, to the folder it was in
+      let ok = false; const u = `${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}`;
+      try {
+        const r = await gfetch(u + '/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (r.ok) { ok = true; const j = await r.json().catch(() => null); if (j && j.id) { f.id = j.id; if (j.webUrl) f.webUrl = j.webUrl; if (j.name) f.name = j.name; } }
+        else ok = (await gfetch(u + '?$select=id')).ok; // already put back by hand
+      } catch {}
+      if (ok) goneIds.delete(f.id); else { goneIds.add(f.id); lost.push(f.name); }
+    }
+    const l = recList(e.t); if (!l) return;
+    const dup = l.list.some(x => rec.id ? x.id === rec.id : JSON.stringify(x) === JSON.stringify(e.rec));
+    if (!dup) l.list.splice(Math.min(e.idx, l.list.length), 0, rec);
+    S[l.doc] = l.data; S.bin = (S.bin || []).filter(b => b.id !== id); S.orphans = null;
+    saveFilesCheck(); render();
+    await saveFin();
+    toast(dup ? `${e.label} is already there.` : lost.length ? `${e.label} is back, but ${lost.length === 1 ? lost[0] : lost.length + ' documents'} couldn't be restored. Look in the OneDrive Recycle Bin.` : `${e.label} is back${docs ? ', with its document' + (docs === 1 ? '' : 's') : ''}.`, !!lost.length);
+  } catch {} finally { puttingBack = false; }
+}
 // Deleting a card. With documents attached it asks whether they go too; without any, the bin is simply pressed twice.
 // t: its fileOwner target; armed(): true once the second press has come; run(): takes the card out, saves, and returns the message.
-function deleteCard(t, armed, run) {
-  const own = fileOwner(t), files = ((own && own.obj.files) || []).filter(f => !goneIds.has(f.id)).map(f => Object.assign({}, f));
-  const go = async tail => { try { const m = await run(); if (m) toast(m + (tail || '')); } catch {} };
-  if (!files.length) { if (armed()) go(); return; }
+// ask (the renewal question): { title, body, keep } always asks, and keep() runs if you choose to keep the card.
+function deleteCard(t, armed, run, ask) {
+  const own = fileOwner(t); if (!own) return;
+  const files = (own.obj.files || []).filter(f => !goneIds.has(f.id)).map(f => Object.assign({}, f)), was = JSON.stringify(own.obj), label = own.label;
+  const go = async (tail, gone) => { const e = toBin(t, label, gone || []); S.orphans = null; try { const m = await run(); if (m) toast(m + (tail || ''), false, e && { label: 'Undo', fn: () => putBack(e.id) }); } catch {} };
+  if (!files.length && !ask) { if (armed()) go(); return; }
   S.armedDelete = null;
-  const n = files.length, same = () => { const o = fileOwner(t), ids = ((o && o.obj.files) || []).map(f => f.id); return files.every(f => ids.includes(f.id)); };
+  const n = files.length, same = () => { const o = fileOwner(t); return !!o && JSON.stringify(o.obj) === was; };
   const moved = () => toast('This card changed while you were deciding, so nothing was deleted. Please try again.', true);
-  askDelete(own.label, files, async () => { // Yes: the documents first, so a card is never lost while its documents stay behind unnoticed
+  askDelete(label, files, async () => { // Yes: the documents first, so a card is never lost while its documents stay behind unnoticed
     if (!same()) return moved();
-    toast('Deleting…');
+    if (n) toast('Deleting…');
     for (const f of files) {
       let ok = false;
       try { const r = await gfetch(`${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}`, { method: 'DELETE' }); ok = r.ok || r.status === 404; } catch {}
@@ -1078,8 +1130,121 @@ function deleteCard(t, armed, run) {
       goneIds.add(f.id); saveFilesCheck();
     }
     if (!same()) return moved();
-    await go(` ${n === 1 ? 'Its document is' : `Its ${n} documents are`} in the OneDrive Recycle Bin.`);
-  }, () => same() ? go(` ${n === 1 ? 'Its document is' : 'Its documents are'} still in OneDrive › Dashboard › Documents.`) : moved());
+    await go(n ? ` ${n === 1 ? 'Its document is' : `Its ${n} documents are`} in the OneDrive Recycle Bin.` : '', files);
+  }, () => same() ? go(` ${n === 1 ? 'Its document is' : 'Its documents are'} still in OneDrive › Dashboard › Documents.`) : moved(), ask);
+}
+/* ---------- after a renewal: what to do with the old policy ---------- */
+// A policy added over an older one carries askOld until you answer. The question waits until the new policy has started.
+function oldPolicy(key) {
+  const l = ((S.insurance || {})[key] || []).map((r, idx) => ({ r, idx })).sort((a, b) => b.r.start.localeCompare(a.r.start) || b.idx - a.idx);
+  const i = l.findIndex(x => x.r.start <= todayISO());
+  return i >= 0 && l[i].r.askOld && l[i + 1] ? l[i + 1] : null;
+}
+const unask = (ins, key) => (ins[key] || []).forEach(r => { delete r.askOld; });
+async function keepOld(key) {
+  const ins = clone(S.insurance) || {}; unask(ins, key); S.insurance = ins; render();
+  try { await saveFin(); toast('Kept. You can still delete it later from its card on Cover.'); } catch {}
+}
+function askOldPolicy(key) {
+  const o = oldPolicy(key); if (!o) return;
+  const n = (o.r.files || []).filter(f => !goneIds.has(f.id)).length;
+  deleteCard(`pol|${key}|${o.idx}`, () => true, async () => {
+    const ins = clone(S.insurance) || {}; ins[key].splice(o.idx, 1); unask(ins, key); S.insurance = ins; render(); await saveFin(); return 'Old policy deleted.';
+  }, { title: `Delete the old ${policyName(key)} policy?`, keep: () => keepOld(key),
+    body: `${o.r.insurer || 'The old policy'}, started ${fmtDate(o.r.start)}.${n ? ` Do you want to delete the policy and its ${n === 1 ? 'document' : n + ' documents'}?` : ''} Keep it if you still need it to prove your no-claims years, or if a claim is open.` });
+}
+const oldBanner = () => ['house', ...((S.insurance || {}).vehicles || []).map(v => v.policyKey).filter(Boolean)].map(key => {
+  const o = oldPolicy(key); if (!o) return ''; const n = (o.r.files || []).length;
+  return `<section class="banner act-banner" aria-label="Old policy"><span><b>${esc(policyName(key))}: the new policy has started.</b> The old one (${esc([o.r.insurer, 'from ' + fmtDate(o.r.start)].filter(Boolean).join(', '))}${n ? `, with ${n} document${n === 1 ? '' : 's'}` : ''}) is still saved.</span><span class="act-btns"><button type="button" class="btn small" data-act="old-ask" data-key="${esc(key)}">Delete it…</button><button type="button" class="btn small" data-act="old-keep" data-key="${esc(key)}">Keep it</button></span></section>`; }).join('');
+
+/* ---------- All documents (#documents): every attached file, files left behind in OneDrive, and recently deleted cards ---------- */
+// How long to keep a document: f.keep is a date, 'always', or not set. A purchase's documents follow its warranty unless you say otherwise.
+const autoKeep = (t, r) => t.startsWith('item|') && r.warrantyExpiry ? r.warrantyExpiry : null;
+const keepDate = (t, r, f) => f.keep === 'always' ? null : f.keep || autoKeep(t, r);
+const docDone = (t, r, f) => { const d = keepDate(t, r, f); return !!d && daysUntil(d) < 0 && !goneIds.has(f.id); };
+const docRecords = () => fileRecords().filter(([t]) => !(G.viewer && t.startsWith('line|')));
+const docsDone = () => docRecords().flatMap(([t, r]) => r.files.filter(f => docDone(t, r, f)).map(f => keepDate(t, r, f)));
+// files in the Documents folder that no card links to, e.g. kept when their card was deleted
+let orphansBusy = false;
+async function loadOrphans() {
+  if (S.mode !== 'graph' || orphansBusy || S.orphans || S.orphansErr) return;
+  orphansBusy = true;
+  try {
+    const root = await docFolder(DOC_ROOT), found = [], todo = [[root.id, '']];
+    while (todo.length) {
+      const [id, path] = todo.shift();
+      let url = `${GRAPH}/drives/${root.driveId}/items/${id}/children?$top=200&$select=id,name,size,webUrl,file,folder,createdDateTime`;
+      while (url) {
+        const r = await gfetch(url); if (!r.ok) throw { status: r.status };
+        const j = await r.json(); url = j['@odata.nextLink'] || '';
+        for (const x of j.value || []) {
+          if (x.folder) todo.push([x.id, path ? path + '/' + x.name : x.name]);
+          else if (x.file) found.push({ id: x.id, driveId: root.driveId, name: x.name, size: x.size || 0, webUrl: x.webUrl, path, added: String(x.createdDateTime || '').slice(0, 10) });
+        }
+      }
+    }
+    S.orphans = found;
+  } catch { S.orphansErr = true; }
+  orphansBusy = false; if (route() === 'documents') render();
+}
+function orphanList() {
+  const ids = new Set(), names = new Set(); // matched by name too, so a file that a card still uses is never offered as left behind
+  for (const [, r] of fileRecords()) for (const f of r.files) { ids.add(String(f.id).toLowerCase()); names.add(f.name); }
+  const plans = Object.values(((S.home || {}).house || {}).planImgs || {}).map(p => p && p.file);
+  return (S.orphans || []).filter(f => !ids.has(String(f.id).toLowerCase()) && !names.has(f.name) && !plans.includes(f.name));
+}
+function goCard(t) {
+  const [kind, a] = t.split('|');
+  const at = { pol: ['insurance'], item: ['home', 'item:' + a], note: ['home', 'note:' + a, 'note:' + a], svc: ['home', 'b:boiler', 'home-boiler'], energy: ['home', 'b:energy', 'home-energy'], solar: ['solar'],
+    hplan: ['property', 'facts'], hroom: ['property', 'room:' + a], hjob: ['property', 'log'], mort: ['mortgage', 'loan:' + a], prop: ['mortgage', 'prop:' + a, 'prop:' + a], sav: ['savings', a], line: ['overview'] }[kind];
+  if (!at) return;
+  if (kind === 'pol') S.polTab = a;
+  if (kind === 'sav') S.savFor = null;
+  if (at[1]) setPick(at[0], at[1]);
+  if (at[2]) setColl(at[2], false);
+  location.hash = '#' + at[0];
+  if (kind === 'line') setTimeout(() => openLine(a), 250);
+}
+function viewDocs() {
+  const q = (S.docsQ || '').trim().toLowerCase(), hit = (...a) => !q || a.join(' ').toLowerCase().includes(q);
+  const recs = docRecords(), total = recs.reduce((n, [, r]) => n + r.files.length, 0);
+  const rows = recs.flatMap(([t, r]) => { const o = fileOwner(t), where = o ? [...new Set([...o.dir.split('/'), o.label])].join(' › ') : ''; return r.files.map(f => ({ t, r, f, where, done: docDone(t, r, f) })); })
+    .filter(x => hit(x.f.name, x.where)).sort((a, b) => b.done - a.done || String(b.f.added || '').localeCompare(String(a.f.added || '')) || a.f.name.localeCompare(b.f.name));
+  const meta = (where, f) => esc([where, f.added && fmtDate(f.added), f.size && fmtSize(f.size)].filter(Boolean).join(' · '));
+  const link = f => `<a href="${esc(fileHref(f))}" target="_blank" rel="noopener">${esc(f.name)}</a>`;
+  const row = ({ t, r, f, where, done }) => { const d = keepDate(t, r, f), auto = !f.keep && d, ref = `data-t="${esc(t)}" data-fid="${esc(f.id)}"`;
+    return `<li class="doc-row"><div class="doc-main">${link(f)}<small>${meta(where, f)}</small>${goneIds.has(f.id) ? '<em class="chip bad">Not in OneDrive</em>' : done ? `<em class="chip warn">${auto ? 'Warranty ended' : 'Keep-until date passed'}: can be deleted</em>` : ''}</div>
+      <label class="doc-keep"><span>${auto ? 'Keep until (warranty)' : f.keep === 'always' ? 'Keep until (no limit)' : 'Keep until'}</span><input type="date" data-act="doc-keep" ${ref} value="${esc(d || '')}" aria-label="Keep ${esc(f.name)} until"></label>
+      <div class="doc-acts">${done ? `<button type="button" class="btn small" data-act="doc-always" ${ref}>Keep</button>` : ''}<button type="button" class="btn small" data-act="doc-go" ${ref}>Open card</button><button type="button" class="btn small danger" data-act="doc-del" ${ref} aria-label="Delete ${esc(f.name)}">Delete</button></div></li>`; };
+  const left = orphanList().filter(f => hit(f.name, f.path)), bin = binList();
+  const sec = (id, title, right, body) => `<section class="panel doc-sec" aria-labelledby="${id}"><div class="panel-h"><h3 id="${id}">${title}</h3><span class="right">${right}</span></div>${body}</section>`;
+  const leftBody = S.mode !== 'graph' ? '<div class="empty">Sign in with Microsoft to check the folder.</div>'
+    : S.orphansErr ? '<div class="empty">Couldn\'t read the Documents folder. <button type="button" class="link-btn" data-act="docs-retry">Try again</button></div>'
+    : !S.orphans ? '<div class="empty">Checking the Documents folder…</div>'
+    : left.length ? `<ul class="doc-list">${left.map(f => `<li class="doc-row two"><div class="doc-main">${link(f)}<small>${meta(f.path.replace(/\//g, ' › '), f)}</small></div><div class="doc-acts"><button type="button" class="btn small danger" data-act="left-del" data-fid="${esc(f.id)}" aria-label="Delete ${esc(f.name)}">Delete</button></div></li>`).join('')}</ul>`
+    : `<div class="empty">${q ? 'No matches.' : 'None. Every file in the folder belongs to a card.'}</div>`;
+  return `<div class="monthbar"><h2>All documents</h2><input id="docs-q" class="home-search" type="search" placeholder="Search documents" value="${esc(S.docsQ || '')}" aria-label="Search documents"></div>`
+    + sec('doc-h1', 'On your cards', `${total} document${total === 1 ? '' : 's'}`, rows.length ? `<ul class="doc-list">${rows.map(row).join('')}</ul><p class="hint">Nothing is deleted automatically. Once a keep-until date has passed, it shows in Coming up.</p>` : `<div class="empty">${q ? 'No matches.' : 'No documents attached yet.'}</div>`)
+    + sec('doc-h2', 'Not on any card', 'Still in your Documents folder', leftBody)
+    + sec('doc-h3', 'Recently deleted cards', `Kept for ${BIN_DAYS} days`, bin.length ? `<ul class="doc-list">${bin.map(b => `<li class="doc-row two"><div class="doc-main"><b>${esc(b.label)}</b><small>Deleted ${esc(fmtDate(b.at))}${(b.gone || []).length ? ` with ${b.gone.length} document${b.gone.length === 1 ? '' : 's'}` : ''}</small></div><div class="doc-acts"><button type="button" class="btn small" data-act="put-back" data-id="${esc(b.id)}">Put back</button></div></li>`).join('')}</ul>` : '<div class="empty">None.</div>');
+}
+async function setKeep(t, fid, v) {
+  const o = fileOwner(t), f = o && (o.obj.files || []).find(x => x.id === fid); if (!f) return;
+  if (v) f.keep = v; else if (autoKeep(t, o.obj)) f.keep = 'always'; else delete f.keep;
+  S[o.doc] = o.data; render();
+  try { await saveFin(); toast(v === 'always' || !v ? 'Saved. This document has no keep-until date.' : `Saved. You'll be reminded after ${fmtDate(v)}.`); } catch {}
+}
+function askDeleteDoc(f, t) {
+  askConfirm('Delete this document?', `${f.name} goes to the OneDrive Recycle Bin.${t ? ' Its card stays.' : ''}`, 'Delete', async () => {
+    let ok = false;
+    try { const r = await gfetch(`${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}`, { method: 'DELETE' }); ok = r.ok || r.status === 404; } catch {}
+    if (!ok) { toast('Couldn\'t delete it from OneDrive. Check you\'re online and try again.', true); return; }
+    if (S.orphans) S.orphans = S.orphans.filter(x => x.id !== f.id);
+    const o = t && fileOwner(t);
+    if (o) { o.obj.files = (o.obj.files || []).filter(x => x.id !== f.id); if (!o.obj.files.length) delete o.obj.files; S[o.doc] = o.data; }
+    render();
+    try { if (o) await saveFin(); toast(`Deleted ${f.name}. It's in your OneDrive Recycle Bin if you need it back.`); } catch {}
+  });
 }
 let attachTarget = null;
 function startAttach(t) {
@@ -1371,7 +1536,7 @@ let navFirst = true;
 function placeNav() {
   const ra = $('#tabs a[aria-current="page"]'), ind = $('#tabs .rail-ind');
   if (ind) { ind.hidden = !ra; if (ra) { ind.style.transform = `translateY(${ra.offsetTop + (ra.offsetHeight - 20) / 2}px)`; ind.style.setProperty('--ind-c', getComputedStyle(ra).getPropertyValue('--tab-c')); } }
-  const tr = $('#bottomnav'), ba = tr && tr.querySelector('a[aria-current="page"]'); if (!tr || !ba) return;
+  const tr = $('#bottomnav'), ba = tr && tr.querySelector('a[aria-current="page"]'); if (tr) tr.querySelector('.bn-notch').hidden = !ba; if (!tr || !ba) return;
   const n = tr.querySelector('.bn-notch'), still = navFirst || !tr.offsetWidth;
   tr.dataset.on = ba.dataset.r;
   n.classList.toggle('still', still);
@@ -2542,7 +2707,7 @@ function jobsOpen(jobs) {
     <button type="button" class="btn small" data-act="hjob-add" style="margin-bottom:12px">Add a job</button>
     ${sorted.length ? `<div class="hs-jobs">${sorted.map(one).join('')}</div>` : '<div class="empty">Nothing logged yet. Ideas: gutters, smoke alarm test, solar panel check, EV charger check, extractor fan filters.</div>'}`;
 }
-const ROUTES = { overview: viewOverview, property: viewProperty, solar: viewSolar, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage, savings: viewSavings }; // Budget merged into Overview; Transactions tab removed
+const ROUTES = { overview: viewOverview, property: viewProperty, solar: viewSolar, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage, savings: viewSavings, documents: viewDocs }; // Budget merged into Overview; Transactions tab removed
 const route = () => { const r = location.hash.replace('#', ''); return ROUTES[r] ? r : 'overview'; };
 // when the balance was last set, as DD/MM/YY HH:MM (local time)
 function stamp(iso) {
@@ -2581,7 +2746,7 @@ function render() {
   const main = $('#main');
   // Keep half-edited budget inputs and focused fields intact when data arrives
   const ae = document.activeElement;
-  const SEARCH_IDS = ['home-q']; // the search box redraws as you type and keeps its focus
+  const SEARCH_IDS = ['home-q', 'docs-q']; // the search box redraws as you type and keeps its focus
   const inDrawer = el => { const d = $('#drawer'); return !!(d && d.contains(el)); };
   if (main.dataset.view === r && (main.contains(ae) || inDrawer(ae)) && ae.matches('input,select,textarea') && !SEARCH_IDS.includes(ae.id)) { S.pendingRender = true; return; }
   S.pendingRender = false;
@@ -2596,11 +2761,13 @@ function render() {
   if (r === 'overview' && G.viewer) banner += '<div class="banner ro-banner" role="note"><b>View only.</b> You can see the Overview but not change it. The other tabs can be edited as usual.</div>';
   if (S.mode === 'local') banner = '<div class="banner">Not connected to OneDrive yet (the page still needs its Microsoft client ID, see SETUP.md). Changes are kept in this browser only.</div>';
   banner += goneBanner();
+  if (r === 'insurance' || (r === 'overview' && !G.viewer)) banner += oldBanner();
   const qid = document.activeElement && SEARCH_IDS.includes(document.activeElement.id) ? document.activeElement.id : null;
   const selStart = qid ? document.activeElement.selectionStart : 0;
   main.dataset.view = r;
   drawerOut = null; // the view sets it if one of its cards is open
   main.innerHTML = banner + ROUTES[r]();
+  if (r === 'documents') loadOrphans();
   paintDrawer();
   if (valsHidden()) { maskText(main); maskText($('#drawer')); }
   paintStrip();
@@ -2731,7 +2898,9 @@ document.addEventListener('pointermove', e => {
 /* ---------- sheets & toast ---------- */
 let toastTimer;
 const toastMove = mover(p => { const t = $('#toast'); t.style.opacity = seen(p); t.style.transform = `translate(-50%,${CALM.matches ? 0 : p * 18}px)`; });
-function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; toastMove.to(0); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastMove.to(1, { done: () => { t.hidden = true; } }), 3200); }
+function toast(msg, bad, btn) { const t = $('#toast'); t.textContent = msg;
+  if (btn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = btn.label; b.addEventListener('click', () => { b.disabled = true; btn.fn(); }); t.append(b); }
+  t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; toastMove.to(0); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastMove.to(1, { done: () => { t.hidden = true; } }), btn ? 10000 : 3200); }
 /* sheets rise from the bottom edge on a phone (and can be pulled back down by the handle or title); on a wider screen they grow from where you clicked */
 const PHONE = matchMedia('(max-width:699px)'), sheetMoves = new Map();
 function sheetMove(back) {
@@ -2781,16 +2950,17 @@ function closeSheets() {
   });
 }
 let confirmFn = null, delFns = null;
-function askDelete(label, files, yes, no) {
+function askDelete(label, files, yes, no, ask) {
   const one = files.length === 1;
-  $('#del-title').textContent = `Delete ${label}?`;
-  $('#del-body').textContent = one ? 'Do you want to delete its document from OneDrive too?' : `Do you want to delete its ${files.length} documents from OneDrive too?`;
+  $('#del-title').textContent = ask ? ask.title : `Delete ${label}?`;
+  $('#del-body').textContent = ask ? ask.body : one ? 'Do you want to delete its document from OneDrive too?' : `Do you want to delete its ${files.length} documents from OneDrive too?`;
   $('#del-files').innerHTML = files.map(f => `<li>${DOCI}<span>${esc(f.name)}</span></li>`).join('');
-  $('#del-yes').textContent = one ? 'Yes, delete both' : 'Yes, delete them all';
-  $('#del-no').textContent = 'No, delete card only';
-  delFns = { yes, no }; openSheet('del-sheet');
+  $('#del-yes').textContent = !files.length ? 'Yes, delete it' : one ? 'Yes, delete both' : 'Yes, delete them all';
+  $('#del-no').hidden = !files.length; $('#del-no').textContent = ask ? 'Delete policy only' : 'No, delete card only';
+  $('#del-cancel').textContent = ask ? 'Keep it' : 'Cancel';
+  delFns = { yes, no, cancel: ask && ask.keep }; openSheet('del-sheet');
 }
-for (const k of ['yes', 'no']) $('#del-' + k).addEventListener('click', () => { const f = delFns && delFns[k]; delFns = null; closeSheets(); if (f) f(); });
+for (const k of ['yes', 'no', 'cancel']) $('#del-' + k).addEventListener('click', () => { const f = delFns && delFns[k]; delFns = null; closeSheets(); if (f) f(); });
 function askConfirm(title, body, okLabel, fn) { $('#confirm-title').textContent = title; $('#confirm-body').textContent = body; $('#confirm-ok').textContent = okLabel; confirmFn = fn; openSheet('confirm-sheet'); }
 $('#confirm-ok').addEventListener('click', () => { const f = confirmFn; confirmFn = null; closeSheets(); if (f) f(); });
 document.querySelectorAll('.sheet-back').forEach(b => b.addEventListener('click', e => { if (e.target === b) closeSheets(); }));
@@ -2937,19 +3107,21 @@ $('#renew-form').addEventListener('submit', async e => {
   e.preventDefault();
   if (!renewCtx) return;
   const ins = clone(S.insurance) || {};
-  const date = $('#renew-date').value; if (!date) return;
+  const date = $('#renew-date').value; if (!date) return; let key = null;
   if (renewCtx.vid) {
     const v = (ins.vehicles || []).find(x => x.id === renewCtx.vid); if (!v) return;
     v[renewCtx.field] = date;
   } else {
     const prem = $('#renew-prem').value === '' ? null : Number($('#renew-prem').value);
     if (ins.ignore) delete ins.ignore[renewCtx.key];
-    (ins[renewCtx.key] = ins[renewCtx.key] || []).push({ start: date, insurer: $('#renew-ins').value.trim() || 'Unknown', premium: prem,
+    key = renewCtx.key; const had = (ins[key] || []).length;
+    (ins[key] = ins[key] || []).push({ ...(had ? { askOld: true } : {}), start: date, insurer: $('#renew-ins').value.trim() || 'Unknown', premium: prem,
       policy: $('#renew-no').value.trim(), ncd: $('#renew-ncd').value === '' ? null : Number($('#renew-ncd').value),
       excess: $('#renew-excess').value === '' ? null : Number($('#renew-excess').value) });
   }
   S.insurance = ins; renewCtx = null; closeSheets(); render();
   try { await saveFin('insurance'); toast('Saved. The reminder now uses the new date.'); } catch {}
+  if (key) askOldPolicy(key); // only asks if the new policy has started; otherwise a notice asks once it has
 });
 
 /* ---------- drag to reorder: budget lines, Overview boxes and Home sections (mouse, touch, keyboard) ---------- */
@@ -3134,7 +3306,7 @@ function paintPop() {
   if (railPop === 'bell') {
     p.setAttribute('aria-label', 'Coming up'); markDueSeen();
     p.innerHTML = `<div class="pop-h">Coming up</div>` + (dueList.length
-      ? `<div class="pop-list">${dueList.map(r => `<div class="pop-row ${dueTone(r.days)}"><button class="due-pill" ${dueAction(r)}><span>${esc(r.label)}<small>${esc(fmtDate(r.date))}</small></span><b>${esc(dueWhen(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></div>`).join('')}</div>`
+      ? `<div class="pop-list">${dueList.map(r => `<div class="pop-row ${r.tag ? '' : dueTone(r.days)}"><button class="due-pill" ${dueAction(r)}><span>${esc(r.label)}<small>${esc(fmtDate(r.date))}</small></span><b>${esc(r.tag || dueWhen(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></div>`).join('')}</div>`
       : '<div class="empty">Nothing coming up.</div>');
   } else {
     const who = G.account ? (G.account.name || G.account.username || '') : '';
@@ -3148,7 +3320,7 @@ function paintPop() {
       <div class="pop-sec">Scheduled jobs</div>
       <div class="pop-jobs">${JOBS().map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs). Use Change times below to move them. Retries (${esc(jobTimes('daily').retries.join(', '))}) stop once that day's figures are saved. ${schedNote()}</small></div>${schedEditor()}
       <div class="pop-sec">Your data</div>
-      <div class="pop-acts"><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label></div>
+      <div class="pop-acts"><button class="btn" data-act="go" data-r="documents">All documents</button><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label></div>
       ${G.account ? '<div class="pop-acts pop-out"><button class="btn danger" data-act="signout">Sign out</button></div>' : ''}`;
   }
   p.hidden = false; p.classList.remove('out');
@@ -3368,6 +3540,22 @@ document.addEventListener('click', async e => {
     deleteCard('note|' + id, armedNow, async () => { const h = clone(S.home) || {}; h.notes = (h.notes || []).filter(x => x.id !== id); setColl('note:' + id, false); S.home = h; render(); await saveHome(); return 'Section deleted.'; });
   } else if (act === 'file-attach') {
     startAttach(el.dataset.t);
+  } else if (act === 'old-ask') {
+    askOldPolicy(el.dataset.key);
+  } else if (act === 'old-keep') {
+    keepOld(el.dataset.key);
+  } else if (act === 'put-back') {
+    putBack(el.dataset.id);
+  } else if (act === 'doc-go') {
+    goCard(el.dataset.t);
+  } else if (act === 'doc-always') {
+    setKeep(el.dataset.t, el.dataset.fid, 'always');
+  } else if (act === 'docs-retry') {
+    S.orphansErr = false; S.orphans = null; render();
+  } else if (act === 'doc-del') {
+    const o = fileOwner(el.dataset.t), f = o && (o.obj.files || []).find(x => x.id === el.dataset.fid); if (f) askDeleteDoc(f, el.dataset.t);
+  } else if (act === 'left-del') {
+    const f = (S.orphans || []).find(x => x.id === el.dataset.fid); if (f) askDeleteDoc(f, null);
   } else if (act === 'gone-clear') {
     clearGone(el.dataset.all ? null : el.dataset.t, el.dataset.fid);
   } else if (act === 'gone-check') {
@@ -3510,11 +3698,14 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'home-q') { S.homeQ = t.value; render(); }
+  else if (t.id === 'docs-q') { S.docsQ = t.value; render(); }
   else if (t.classList.contains('note-text')) t.rows = Math.min(30, Math.max(3, t.value.split('\n').length + 1)); // grows as you type
 });
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.dataset.act === 'pol-f') {
+  if (t.dataset.act === 'doc-keep') {
+    setKeep(t.dataset.t, t.dataset.fid, t.value);
+  } else if (t.dataset.act === 'pol-f') {
     const ins = clone(S.insurance) || {}; const row = (ins[t.dataset.key] || [])[Number(t.dataset.idx)]; if (!row) return;
     const f = t.dataset.f; let val = t.value.trim();
     if (f === 'start' && !val) { t.value = row.start; return; }
@@ -3666,7 +3857,7 @@ $('#main').addEventListener('focusout', () => setTimeout(() => {
   const ae = document.activeElement;
   if (S.pendingRender && !($('#main').contains(ae) && ae.matches('input,select,textarea'))) render();
 }, 0));
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { if (route() === 'documents') { S.orphans = null; S.orphansErr = false; } render(); window.scrollTo(0, 0); });
 
 /* ---------- pinned tiles: track header height and add a shadow once stuck ---------- */
 const hdr = document.querySelector('.top');

@@ -377,7 +377,15 @@ tr.editing td{background:var(--accent-soft)}
 .gone-banner li>span{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}.gone-banner small{display:block;color:var(--muted)}
 .gone-banner p{margin:4px 0 0}.gone-banner a{color:inherit;text-decoration:underline}
 .del-files{list-style:none;margin:0 0 16px;padding:0;font-size:13px}.del-files li{display:flex;gap:8px;padding:4px 0;overflow-wrap:anywhere}.del-files svg{flex:none;margin-top:3px;color:var(--muted)}.del-files span{min-width:0}
-.del-acts{flex-wrap:wrap}
+.del-acts{flex-wrap:wrap}.del-acts .btn[hidden],.bn-notch[hidden]{display:none}
+.toast button{margin-left:12px;border:0;background:none;color:inherit;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:4px 2px}
+.act-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}.act-banner>span:first-child{flex:1 1 260px}.act-btns{display:flex;gap:8px}
+.doc-sec{margin-bottom:20px}.doc-list{list-style:none;margin:0;padding:0}
+.doc-row{display:grid;grid-template-columns:minmax(0,1fr) 160px 220px;gap:8px 16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.doc-row.two{grid-template-columns:minmax(0,1fr) auto}.doc-row:last-child{border-bottom:0}
+.doc-main{min-width:0;overflow-wrap:anywhere;font-size:14px}.doc-main a{color:var(--fg);font-weight:500}.doc-main small{display:block;color:var(--muted);font-size:12px;margin-top:2px}.doc-main .chip{font-style:normal;margin-top:6px;display:inline-block}
+.doc-keep span{display:block;color:var(--muted);font-size:12px;margin-bottom:3px}.doc-keep input{width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);font:inherit;font-size:13px}
+.doc-acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+@media (max-width:860px){.doc-row{grid-template-columns:minmax(0,1fr)}.doc-row:not(.two) .doc-acts{justify-content:flex-start}.doc-keep{max-width:220px}.doc-keep input{font-size:16px}}
 @media (max-width:699px){.del-acts{flex-direction:column-reverse}.del-acts .btn{justify-content:center;min-height:44px}}
 .file-add{display:inline-flex;align-items:center;gap:5px;border:1px dashed var(--line);background:transparent;color:var(--muted);border-radius:999px;padding:3px 10px 3px 8px;font-size:12px;font-weight:500;cursor:pointer}
 .file-add svg{width:13px;height:13px}
@@ -920,6 +928,8 @@ body::before{background:var(--bg)}
 <footer class="wrap foot">
   <span id="sync-state"></span>
   <span aria-hidden="true" id="sync-sep" hidden>·</span>
+  <button type="button" class="link-btn" data-act="go" data-r="documents">All documents</button>
+  <span aria-hidden="true">·</span>
   <button type="button" class="link-btn" data-act="backup" id="backup-btn">Download backup</button>
   <span aria-hidden="true" id="backup-sep">·</span>
   <label class="link-btn" for="import-file">Restore a backup</label>
@@ -1195,7 +1205,7 @@ body::before{background:var(--bg)}
     <p class="note" id="del-body"></p>
     <ul class="del-files" id="del-files"></ul>
     <div class="sheet-actions del-acts">
-      <button type="button" class="btn" data-act="close-sheet">Cancel</button>
+      <button type="button" class="btn" id="del-cancel">Cancel</button>
       <button type="button" class="btn" id="del-no">No, delete card only</button>
       <button type="button" class="btn danger" id="del-yes">Yes, delete both</button>
     </div>
@@ -1204,6 +1214,6 @@ body::before{background:var(--bg)}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-17a"></script>
+<script src="app.js?v=2026-12-17b"></script>
 </body>
 </html>
