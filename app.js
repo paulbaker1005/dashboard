@@ -133,13 +133,14 @@ async function loadRemote(quiet) {
   if (!c.ok) throw { code: 'http', status: c.status };
   const text = await c.text();
   applyData(text.trim() ? JSON.parse(text) : {});
-  G.etag = meta.eTag || null;
+  G.etag = meta.eTag || null; G.folder = meta.parentReference && meta.parentReference.driveId && meta.parentReference.id ? meta.parentReference : null;
   saveLocal(); S.mode = 'graph'; S.loadedFin = S.loadedMonths = true;
   setSync('Saved to OneDrive');
   render();
   loadFeed(meta.parentReference);
   checkViewer();
   checkFiles();
+  loadPlans();
 }
 /* ---------- bank balance feed: balances.csv, copied into the Dashboard folder each morning ---------- */
 // the file comes from the bank feed service (timestamp,account,balance,currency). Its own Petty Cash and Undeposited Funds
@@ -2633,18 +2634,35 @@ async function darkPlan(src) {
   const b = await new Promise(res => c.toBlob(res, 'image/png'));
   return URL.createObjectURL(b);
 }
+// The plans are fetched as soon as your data has loaded, not when you open Property, and a copy is kept on this device so they
+// show at once next time. OneDrive is still checked each visit, so a changed plan replaces the copy. Signing out clears it.
+const PLAN_CACHE = 'household-finances-plans-v1', planKey = (file, dir) => location.origin + location.pathname + 'plan-copy/' + encodeURIComponent(dir + '/' + file);
+async function planFetch(file, dir) {
+  if (S.mode !== 'graph') return fetch(dir.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(file)); // local copy, when the page runs from the OneDrive folder
+  const f = G.folder || await dashFolder(); // one request by its path under the Dashboard folder
+  return gfetch(`${GRAPH}/drives/${f.driveId}/items/${f.id}:/${(dir + '/' + file).split('/').map(encodeURIComponent).join('/')}:/content`);
+}
+async function showPlan(file, blob) {
+  const url = URL.createObjectURL(blob), draw = () => { if (route() === 'property') render(); }, put = dark => { planUrls[file] = url; if (dark) planUrls[file + '|dark'] = dark; draw(); };
+  if (!isDark()) { delete planUrls[file + '|dark']; put(); } // the normal plan never waits for its dark copy
+  const dark = await darkPlan(url).catch(() => url);
+  if (isDark()) put(dark); else planUrls[file + '|dark'] = dark;
+}
 async function loadPlan(file, dir = 'Receipts') {
   if (planUrls[file]) return; planUrls[file] = 'loading';
+  const store = S.mode === 'graph' && window.caches ? await caches.open(PLAN_CACHE).catch(() => null) : null, key = planKey(file, dir);
+  let kept = null;
+  try { const c = store && await store.match(key); if (c) { kept = await c.blob(); showPlan(file, kept); } } catch {}
   try {
-    let r;
-    if (S.mode === 'graph') { const f = await docFolder(dir); r = await gfetch(`${GRAPH}/drives/${f.driveId}/items/${f.id}:/${encodeURIComponent(file)}:/content`); }
-    else r = await fetch(dir.split('/').map(encodeURIComponent).join('/') + '/' + encodeURIComponent(file)); // local copy, when the page runs from the OneDrive folder
-    if (!r.ok) throw 0;
-    planUrls[file] = URL.createObjectURL(await r.blob());
-    planUrls[file + '|dark'] = await darkPlan(planUrls[file]).catch(() => planUrls[file]);
-  } catch { planUrls[file] = 'failed'; }
-  if (route() === 'property') render();
+    const r = await planFetch(file, dir); if (!r.ok) throw 0;
+    const b = await r.blob();
+    const same = kept && kept.size === b.size && await (async () => { const [x, y] = (await Promise.all([kept.arrayBuffer(), b.arrayBuffer()])).map(z => new Uint8Array(z)); return x.every((v, n) => v === y[n]); })();
+    if (same) return;
+    if (store) await store.put(key, new Response(b)).catch(() => {});
+    kept = b; await showPlan(file, b);
+  } catch { if (!kept) { planUrls[file] = 'failed'; if (route() === 'property') render(); } }
 }
+function loadPlans() { for (const p of Object.values(((S.home || {}).house || {}).planImgs || {})) if (p && p.file) loadPlan(p.file, p.dir); }
 function floorSvg(hs, fl, label, pk, wallTop = 0) {
   const img = (hs.planImgs || {})[fl], rs = hs.rooms.filter(r => (r.floor || 'other') === fl && Array.isArray(r.poly) && r.poly.length > 2);
   if (!img || !img.file) return '';
@@ -3744,7 +3762,7 @@ document.addEventListener('click', async e => {
     const hint = signinHint(); // go straight to your account; the account picker only for a first sign-in
     G.msal.loginRedirect(hint ? { scopes: CONFIG.scopes, loginHint: hint } : { scopes: CONFIG.scopes, prompt: 'select_account' });
   } else if (act === 'signout') {
-    try { localStorage.removeItem(LS_KEY); localStorage.removeItem(FEED_KEY); localStorage.removeItem(FILE_KEY); localStorage.removeItem(HINT_KEY); } catch {} // signing out stops the automatic sign-in too
+    try { localStorage.removeItem(LS_KEY); localStorage.removeItem(FEED_KEY); localStorage.removeItem(FILE_KEY); localStorage.removeItem(HINT_KEY); if (window.caches) await caches.delete(PLAN_CACHE); } catch {} // signing out stops the automatic sign-in too
     G.msal.logoutRedirect({ account: G.account, postLogoutRedirectUri: location.origin + location.pathname });
   } else if (act === 'setup-create') {
     el.disabled = true; setupMsg('Creating your data file in OneDrive…');
@@ -3929,7 +3947,9 @@ $('#main').addEventListener('focusout', () => setTimeout(() => {
   const ae = document.activeElement;
   if (S.pendingRender && !($('#main').contains(ae) && ae.matches('input,select,textarea'))) render();
 }, 0));
-window.addEventListener('hashchange', () => { if (route() === 'documents') { S.orphans = null; S.orphansErr = false; } render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { if (route() === 'documents') { S.orphans = null; S.orphansErr = false; }
+  if (route() === 'property') for (const k in planUrls) if (planUrls[k] === 'failed') delete planUrls[k]; // a plan that didn't load gets another try
+  render(); window.scrollTo(0, 0); });
 
 /* ---------- pinned tiles: track header height and add a shadow once stuck ---------- */
 const hdr = document.querySelector('.top');
