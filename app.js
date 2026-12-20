@@ -2991,19 +2991,18 @@ function viewCalendar() {
       </section>
       <aside class="cal-side">
         <section class="panel"><div class="panel-h"><h3>Next 7 days</h3></div>${calUpcoming(7)}</section>
-        ${calHelp()}
       </aside>
     </div>`;
 }
-function calHelp() {
+function calSettingsHtml() { // in Settings (the cog): how the alerts work, and the family's names
   const p = calPeople();
-  return `<section class="panel cal-help"><div class="panel-h"><h3>How the alerts work</h3></div>
-    <ol><li>Events are saved in the dashboard's own data file in OneDrive. No Outlook or other account is needed.</li>
-      <li><b>In the dashboard:</b> alerts show at the top of Overview and Calendar, from <b>1 week before</b> and on <b>the day</b>.</li>
+  return `<div class="pop-sec">Family calendar</div>
+    <div class="pop-cal"><ol class="pop-cal-how"><li>Events are saved in the dashboard's own data file in OneDrive.</li>
+      <li>Alerts show at the top of <b>Overview</b> and <b>Calendar</b>, from <b>1 week before</b> and on <b>the day</b>.</li>
       <li>Alerts only show in the dashboard. Nothing is sent to phones, and no push or email.</li></ol>
     <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
-      <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Sam, Alex, Ellie, Jack"><button type="submit" class="btn small">Save</button></div>
-      ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form></section>`;
+      <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Paul, Siobhan"><button type="submit" class="btn small">Save</button></div>
+      ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form></div>`;
 }
 function ovCalPanel() { // the Overview's Next 7 days box, with today's and coming-up alerts on top
   return `<section class="panel" aria-labelledby="ovcal-h"><div class="panel-h"><h3 id="ovcal-h">Next 7 days</h3><a class="right" href="#calendar">Open calendar</a></div>${calAlertBox()}${calUpcoming(7, true)}</section>`;
@@ -3026,7 +3025,7 @@ function calFormPaint() {
   const p = calPeople();
   $('#cal-who').innerHTML = [...p, 'Everyone'].map(n => { const on = n === 'Everyone' ? !f.who.length : f.who.includes(n);
     return `<button type="button" class="cal-tag ${on ? calColour(n === 'Everyone' ? [] : [n]) + ' on' : ''}" data-act="cal-who" data-n="${esc(n)}" aria-pressed="${on}">${esc(n)}</button>`; }).join('')
-    + (p.length ? '' : '<span class="muted small">Add the family\'s names on the Calendar page to pick who it\'s for.</span>');
+    + (p.length ? '' : '<span class="muted small">Add the family\'s names in Settings (the cog) to pick who it\'s for.</span>');
   $('#cal-times').hidden = $('#cal-allday').checked;
   const rem = $('#cal-rem').value, morn = $('#cal-morn').checked;
   $('#cal-sum').textContent = !rem && !morn ? 'No alerts. The event still shows on the calendar.'
@@ -3091,7 +3090,7 @@ document.addEventListener('submit', async e => {
   else if (f.id === 'cal-people-form') {
     e.preventDefault();
     const names = [...new Set($('#cal-people').value.split(',').map(x => x.trim().slice(0, 30)).filter(x => x && x.toLowerCase() !== 'everyone'))].slice(0, 10);
-    S.layout = Object.assign({}, S.layout, { calPeople: names }); render();
+    S.layout = Object.assign({}, S.layout, { calPeople: names }); render(); if (railPop === 'gear') paintPop();
     try { await saveFin('layout'); toast(names.length ? 'Family members saved.' : 'Family members cleared.'); } catch {}
   }
   else if (f.id === 'cal-form') {
@@ -3718,6 +3717,7 @@ function paintPop() {
       <div class="pop-sec">Display</div>
       <button type="button" class="pop-sw pop-keep" data-act="hide-vals" role="switch" aria-checked="${hideVals}"><span>Hide values<small>£ figures on Overview, Savings, Mortgage and Pension show as £xxx</small></span><span class="sw${hideVals ? ' on' : ''}"></span></button>
       <button type="button" class="pop-sw pop-keep" data-act="theme-next"><span>Colour mode<small>Press to change: light, dark or auto (follows this device)</small></span><b>${{ light: 'Light', dark: 'Dark', auto: 'Auto' }[getTheme()]}</b></button>
+      ${calSettingsHtml()}
       <div class="pop-sec">Your data</div>
       <div class="pop-acts"><button class="btn" data-act="go" data-r="documents">All documents</button><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label>${$('#lock-link') ? `<button class="btn" data-act="lock-link">${esc($('#lock-link').textContent)}</button>` : ''}</div>
       <div class="pop-sec">Scheduled jobs</div>
