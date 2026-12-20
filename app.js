@@ -333,18 +333,38 @@ async function createOwnFile() {
   if (!r.ok) throw { code: 'http', status: r.status };
   const j = await r.json(); setFile(j.parentReference.driveId, j.id); G.etag = j.eTag;
 }
-async function openSharedLink(link) {
-  const enc = 'u!' + btoa(unescape(encodeURIComponent(link.trim()))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
-  const r = await gfetch(`${GRAPH}/shares/${enc}/driveItem`);
-  if (!r.ok) throw { code: 'share', status: r.status };
-  let it = await r.json();
-  if (it.folder) { // a shared folder: find the data file inside it
-    const c = await gfetch(`${GRAPH}/drives/${it.parentReference.driveId}/items/${it.id}/children?$top=200`);
-    const list = c.ok ? (await c.json()).value || [] : [];
-    it = list.find(x => x.name === CONFIG.filePath.split('/').pop());
-    if (!it) throw { code: 'nofile' };
-  }
+async function graphErr(r) { // Microsoft's own reason, for the error message
+  try { const j = await r.json(); return (j.error && (j.error.code + ': ' + (j.error.message || ''))) || ''; } catch { return ''; }
+}
+const DATA_NAME = () => CONFIG.filePath.split('/').pop();
+async function useSharedItem(driveId, id, isFolder) { // a shared folder: find the data file inside it
+  if (!isFolder) { setFile(driveId, id); return; }
+  const c = await gfetch(`${GRAPH}/drives/${driveId}/items/${id}/children?$top=200`);
+  if (!c.ok) throw { code: 'share', status: c.status, why: 'folder: ' + await graphErr(c) };
+  const it = ((await c.json()).value || []).find(x => x.name === DATA_NAME());
+  if (!it) throw { code: 'nofile' };
   setFile(it.parentReference.driveId, it.id);
+}
+// fallback: look through "Shared with me" for the Dashboard folder or the data file itself
+async function findInSharedWithMe() {
+  const r = await gfetch(`${GRAPH}/me/drive/sharedWithMe`);
+  if (!r.ok) return { why: 'sharedWithMe ' + r.status + ' ' + await graphErr(r) };
+  const list = (await r.json()).value || [];
+  const pick = list.find(x => x.name === DATA_NAME()) || list.find(x => (x.folder || (x.remoteItem && x.remoteItem.folder)) && /dashboard/i.test(x.name));
+  if (!pick) return { why: 'not in Shared with me (' + list.length + ' items: ' + list.slice(0, 5).map(x => x.name).join(', ') + ')' };
+  const ri = pick.remoteItem || pick;
+  await useSharedItem(ri.parentReference.driveId, ri.id, !!(ri.folder || pick.folder));
+  return { ok: true };
+}
+async function openSharedLink(link) {
+  const m = String(link).match(/https:\/\/\S+/); const url = (m ? m[0] : link).trim();
+  const enc = 'u!' + btoa(unescape(encodeURIComponent(url))).replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
+  const r = await gfetch(`${GRAPH}/shares/${enc}/driveItem`, { headers: { Prefer: 'redeemSharingLinkIfNecessary' } });
+  if (r.ok) { const it = await r.json(); return useSharedItem(it.parentReference.driveId, it.id, !!it.folder); }
+  const why1 = 'link ' + r.status + ' ' + await graphErr(r);
+  const f = await findInSharedWithMe();
+  if (f.ok) return;
+  throw { code: 'share', status: r.status, why: why1 + ' | ' + f.why };
 }
 // every time the page comes back on screen (switching back to the app, unlocking the phone, returning to the tab):
 // reload the bank feed (balance, transactions, status) and any changes made on another device
@@ -4154,7 +4174,7 @@ document.addEventListener('click', async e => {
       toast('Data file created. Use Restore a backup in Settings (the cog) to bring in your data.'); }
     catch (e) { el.disabled = false; setupMsg('Couldn\'t create the file (' + (e.status || e.code) + '). Check you\'re signed in to the right account and try again.', true); }
   } else if (act === 'setup-link') {
-    const link = $('#setup-link').value; if (!/^https:\/\//.test(link.trim())) { setupMsg('Paste the full sharing link, starting https://', true); return; }
+    const link = $('#setup-link').value; if (!/https:\/\//.test(link)) { setupMsg('Paste the full sharing link, starting https://', true); return; }
     el.disabled = true; setupMsg('Opening the shared file…');
     let stage = 'link';
     try { await openSharedLink(link); stage = 'load'; await loadRemote(); }
@@ -4163,7 +4183,7 @@ document.addEventListener('click', async e => {
       const who = G.account ? G.account.username : 'this account';
       setupMsg(e && e.code === 'nofile' ? 'That shared folder has no finances-data.json in it.'
         : stage === 'load' ? `Found the shared file but couldn't load it (error ${st}). Signed in as ${who}.`
-        : `Couldn't open that link (error ${st}). Signed in as ${who}. ` + (e && e.status === 403 ? 'Microsoft says this account has no access: open the link once in Safari while signed in as this account, then try again.' : e && e.status === 404 ? 'Microsoft can\'t find that link: check it was copied in full.' : 'Check it was shared with this account.'), true); }
+        : `Couldn't open that link (error ${st}). Signed in as ${who}. ` + (e && e.why ? `Microsoft said: ${e.why}. ` : '') + (e && e.status === 403 ? 'Microsoft says this account has no access: open the link once in Safari while signed in as this account, then try again.' : e && e.status === 404 ? 'Microsoft can\'t find that link: check it was copied in full.' : 'Check it was shared with this account.'), true); }
   } else if (act === 'retry') {
     location.reload();
   } else if (act === 'backup') {
