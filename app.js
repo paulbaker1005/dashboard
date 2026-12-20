@@ -646,7 +646,7 @@ function viewOverview() {
     </div></section>`;
 
 
-  const PANELS = { budget: led, split: splitHtml, cal: ovCalPanel() };
+  const PANELS = { budget: led, split: splitHtml };
   const withHandle = html => html.replace('<div class="panel-h">', `<div class="panel-h"><button class="dh" data-drag="ov" aria-label="Move this box: drag, or use the arrow keys" title="Drag to move this box">${GRIP}</button>`);
   h += `<div class="ov-stack" data-sort-list="ov" data-col="order">${ovLayout().filter(id => PANELS[id]).map(id => `<div class="ov-item" data-sort-item="${id}">${withHandle(PANELS[id])}</div>`).join('')}</div>`;
   return h;
@@ -697,6 +697,7 @@ function renewals() {
   for (const j of hsx.jobs || []) { const nx = jobNext(j); if (nx && daysUntil(nx) >= -60) out.push({ rid: 'house:job:' + j.id, label: j.what || 'House job', detail: j.who || 'Maintenance', date: nx, days: daysUntil(nx), kind: 'house' }); }
   const dd = docsDone().sort(); // documents whose keep-until date has passed: one line for all of them
   if (dd.length) { const date = dd[dd.length - 1]; out.push({ rid: 'docs', label: `${dd.length} document${dd.length === 1 ? '' : 's'} can be deleted`, detail: 'Keep-until date passed', date, days: daysUntil(date), lead: 0, kind: 'docs', tag: 'review' }); }
+  try { out.push(...calDue()); } catch {} // family calendar events with an alert set
   out.forEach(r => { if (r.lead == null) r.lead = DUE_LEAD[r.kind] || DUE_LEAD.other; }); // a mortgage rate ending shows 100 days ahead
   return out.sort((a, b) => a.days - b.days);
 }
@@ -716,6 +717,7 @@ const idPeople = ins => {
   return out;
 };
 function dueAction(r) {
+  if (r.kind === 'cal') return `data-act="cal-open" data-id="${esc(r.calId)}"`;
   if (r.kind === 'docs') return 'data-act="go" data-r="documents"';
   if (r.kind === 'id') return 'data-act="go" data-r="insurance"';
   if (r.kind === 'nhbc' || r.kind === 'house') return `data-act="go-pick" data-r="property" data-p="property" data-k="${r.kind === 'nhbc' ? 'facts' : 'log'}"`;
@@ -861,7 +863,7 @@ function viewInsurance() {
 }
 const GRIP = '<svg width="12" height="16" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="3" r="1.6"/><circle cx="10" cy="3" r="1.6"/><circle cx="4" cy="9" r="1.6"/><circle cx="10" cy="9" r="1.6"/><circle cx="4" cy="15" r="1.6"/><circle cx="10" cy="15" r="1.6"/></svg>';
 function ovLayout() { // Overview boxes, top to bottom; drag the handles to reorder
-  const ids = ['split', 'budget', 'cal'];
+  const ids = ['split', 'budget'];
   const l = (S.layout && S.layout.overview) || {};
   const order = (Array.isArray(l.order) ? l.order : []).filter(id => ids.includes(id));
   for (const id of ids) if (!order.includes(id)) order.push(id);
@@ -2890,18 +2892,26 @@ function calOn(key) { // events on a day, all-day ones first
     .sort((a, b) => (a.allDay ? '' : a.time || '').localeCompare(b.allDay ? '' : b.time || '') || a.title.localeCompare(b.title));
 }
 function calAlerts(e) { const l = []; if (e.rem) l.push(calRemText(e.rem).toLowerCase()); if (e.morn) l.push('morning of'); return l.length ? l.join(' · ') : 'No alert'; }
+// calendar events in the bell and the Due pills, from when their alert starts:
+// 1 week before: 7 days ahead; 1 day before or evening before: the day before; 15 min, 1 hour or morning of: on the day
+function calDue() {
+  const t = todayISO(), out = [], seen = new Set();
+  for (let i = 0; i <= 7; i++) {
+    const k = addDays(t, i);
+    for (const e of calOn(k)) {
+      if (seen.has(e.id) || (!e.rem && !e.morn)) continue;
+      const lead = e.rem === '10080' ? 8 : e.rem === '1440' || e.rem === 'eve' ? 2 : 1; // shows while days < lead
+      if (i >= lead) continue;
+      seen.add(e.id);
+      out.push({ rid: 'cal:' + e.id, label: e.title + (e.allDay ? '' : ' ' + e.time), detail: e.who.join(', ') || 'Everyone', date: k, days: i, lead, kind: 'cal', calId: e.id });
+    }
+  }
+  return out;
+}
+
 /* ---------- the page ---------- */
 function calEvBtn(e) {
   return `<button type="button" class="cal-ev ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}" title="${esc((e.allDay ? '' : e.time + ' ') + e.title)}">${e.allDay ? '' : `<span class="cal-t">${esc(e.time)}</span> `}${esc(e.title)}</button>`;
-}
-function calUpcoming(days, compact) {
-  const t = todayISO(); let h = '';
-  for (let i = 0; i < days; i++) {
-    const k = addDays(t, i), ev = calOn(k), bh = calBH(k); if (!ev.length && !bh) continue;
-    h += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}">
-      <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}</div>`;
-  }
-  return h || `<div class="empty">Nothing in the next ${days} days.</div>`;
 }
 function viewCalendar() {
   if (!CAL.view) { const t = parseISO(todayISO()); CAL.view = [t.getFullYear(), t.getMonth()]; }
@@ -2927,13 +2937,11 @@ function calSettingsHtml() { // in Settings (the cog): how the alerts work, and 
   const p = calPeople();
   return `<div class="pop-sec">Family calendar</div>
     <div class="pop-cal"><ol class="pop-cal-how"><li>Events are saved in the dashboard's own data file in OneDrive.</li>
-      <li>The next 7 days show on <b>Overview</b>. Nothing is sent to phones, and no push or email.</li></ol>
+      <li>Alerts show in the <b>bell</b> and the <b>Due</b> bar: from <b>1 week before</b>, <b>the day before</b> or <b>on the day</b>, as set on each event.</li>
+      <li>Nothing is sent to phones, and no push or email.</li></ol>
     <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
       <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Paul, Siobhan"><button type="submit" class="btn small">Save</button></div>
       ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form></div>`;
-}
-function ovCalPanel() { // the Overview's Next 7 days box
-  return `<section class="panel" aria-labelledby="ovcal-h"><div class="panel-h"><h3 id="ovcal-h">Next 7 days</h3><a class="right" href="#calendar">Open calendar</a></div>${calUpcoming(7, true)}</section>`;
 }
 
 /* ---------- the event sheet ---------- */
@@ -2957,7 +2965,7 @@ function calFormPaint() {
   $('#cal-times').hidden = $('#cal-allday').checked;
   const rem = $('#cal-rem').value, morn = $('#cal-morn').checked;
   $('#cal-sum').textContent = !rem && !morn ? 'No alerts. The event still shows on the calendar.'
-    : `Alerts: ${[rem ? calRemText(rem).toLowerCase() : '', morn ? 'morning of the day (07:00)' : ''].filter(Boolean).join(', and ')}. Shown at the top of Overview and Calendar.`;
+    : `Alerts: ${[rem ? calRemText(rem).toLowerCase() : '', morn ? 'morning of the day (07:00)' : ''].filter(Boolean).join(', and ')}. Shown in the bell and the Due bar.`;
 }
 function calNewForm(pre) {
   calFormFill(Object.assign({ id: null, title: '', who: [], date: todayISO(), allDay: false, time: '09:00', end: '10:00', rep: 'none', rem: '10080', morn: true, where: '', notes: '' }, pre || {}));
