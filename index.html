@@ -739,6 +739,7 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 .cal-bh{display:block;font-size:11px;font-weight:600;line-height:1.25;color:color-mix(in srgb,#E11D48 75%,var(--fg));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cal-up-h .cal-bh{display:inline;text-transform:none;letter-spacing:0;margin-left:4px}
 .cal-up-d.off .cal-up-h{color:color-mix(in srgb,#E11D48 75%,var(--fg))}
+.cal-cell{cursor:pointer}.cal-day-list{display:flex;flex-direction:column;gap:6px}
 .cal-num{align-self:flex-start;min-width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--fg);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .cal-num:hover:not(:disabled){background:var(--surface-2)}.cal-cell.today .cal-num{background:var(--accent);color:var(--accent-fg)}
 .cal-ev{display:block;width:100%;text-align:left;border:0;border-radius:6px;padding:3px 6px;font:inherit;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;background:var(--cp-bg);color:var(--cp-fg)}
@@ -1284,6 +1285,13 @@ body::before{background:var(--bg)}
   </form>
 </div>
 
+<div class="sheet-back" id="cal-day-sheet" hidden>
+  <div class="sheet">
+    <h3 id="cal-day-h">Events</h3>
+    <div class="cal-day-list" id="cal-day-list"></div>
+    <div class="sheet-actions"><button type="button" class="btn" data-act="close-sheet">Close</button></div>
+  </div>
+</div>
 <div class="sheet-back" id="confirm-sheet" hidden>
   <div class="sheet">
     <h3 id="confirm-title">Are you sure?</h3>
@@ -1311,6 +1319,6 @@ body::before{background:var(--bg)}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-20g"></script>
+<script src="app.js?v=2026-12-20h"></script>
 </body>
 </html>

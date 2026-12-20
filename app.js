@@ -2844,13 +2844,6 @@ function jobsOpen(jobs) {
 const CAL_REMS = [['', 'No alert'], ['15', '15 min before'], ['60', '1 hour before'], ['eve', 'Evening before (19:00)'], ['1440', '1 day before'], ['10080', '1 week before']];
 const CAL_REPS = [['none', "Doesn't repeat"], ['daily', 'Every day'], ['weekly', 'Every week'], ['fortnightly', 'Every 2 weeks'], ['monthly', 'Every month'], ['yearly', 'Every year']];
 const CAL_BELL = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>';
-const CAL_TPL = [
-  ['Appointment', { time: '09:00', end: '09:30', rem: '10080', morn: true }],
-  ['Bin day', { title: 'Bin day', allDay: true, rep: 'weekly', rem: 'eve', morn: false }],
-  ['Club or activity', { time: '17:00', end: '18:00', rep: 'weekly', rem: '60', morn: false }],
-  ['Birthday', { title: 'Birthday – ', allDay: true, rep: 'yearly', rem: '10080', morn: true }],
-  ['Trip or day out', { allDay: true, rem: '10080', morn: true }]
-];
 const CAL = { view: null, form: null, saving: false };
 // England & Wales bank holidays (gov.uk, as of 12/2026); refreshed from gov.uk once a day, so new or moved ones appear by themselves
 const CAL_BH_KEY = 'household-finances-bankhols';
@@ -2915,41 +2908,6 @@ function calAlertBox() {
   return `<div class="cal-alerts" role="status">${l.map(({ e, k, when }) => `<button type="button" class="cal-alert ${calColour(e.who)}${when === 'Today' ? ' now' : ''}" data-act="cal-open" data-id="${esc(e.id)}">${CAL_BELL}<b>${esc(when)}:</b> ${esc(e.title)}<small>${esc(calDay(k))}${e.allDay ? '' : ' ' + esc(e.time)} · ${esc(e.who.join(', ') || 'Everyone')}</small></button>`).join('')}</div>`;
 }
 
-/* ---------- quick add: "Dentist Sam Tue 3pm", "Swimming Ellie every Wed 5:30pm" ---------- */
-function calParse(text) {
-  let t = ' ' + text + ' ';
-  const out = { who: [], date: todayISO(), time: '', rep: 'none' };
-  for (const p of [...calPeople()].sort((a, b) => b.length - a.length)) {
-    const re = new RegExp('(^|[^\\p{L}\\d])' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![\\p{L}\\d])', 'iu');
-    if (re.test(t)) { out.who.push(p); t = t.replace(re, '$1 '); }
-  }
-  if (/\b(everyone|family|all of us)\b/i.test(t)) { out.who = []; t = t.replace(/\b(everyone|family|all of us)\b/i, ' '); }
-  let m = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b/i);
-  if (m && +m[1] >= 1 && +m[1] <= 12) { out.time = pad(+m[1] % 12 + (/pm/i.test(m[3]) ? 12 : 0)) + ':' + (m[2] || '00'); t = t.replace(m[0], ' '); }
-  else if ((m = t.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/))) { out.time = pad(+m[1]) + ':' + m[2]; t = t.replace(m[0], ' '); }
-  if (/\bevery\s+(other|2nd|second)\b/i.test(t)) { out.rep = 'fortnightly'; t = t.replace(/\bevery\s+(other|2nd|second)\b/i, ' '); }
-  else if (/\b(every|weekly)\b/i.test(t)) { out.rep = 'weekly'; t = t.replace(/\b(every|weekly)\b/i, ' '); }
-  const today = parseISO(todayISO());
-  if ((m = t.match(/\b(today|tonight|tomorrow)\b/i))) { out.date = addDays(todayISO(), /tomorrow/i.test(m[1]) ? 1 : 0); t = t.replace(m[0], ' '); }
-  else if ((m = t.match(/\b(?:on\s+)?(sun|mon|tue|wed|thu|fri|sat)(?:day|s|sday|nesday|rsday|urday)?\b/i))) {
-    const dow = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(m[1].toLowerCase());
-    out.date = addDays(todayISO(), (dow - today.getDay() + 7) % 7); t = t.replace(m[0], ' ');
-  } else if ((m = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) {
-    let y = m[3] ? (+m[3] < 100 ? 2000 + +m[3] : +m[3]) : today.getFullYear(), d = new Date(y, +m[2] - 1, +m[1]);
-    if (!m[3] && d < today) d = new Date(y + 1, +m[2] - 1, +m[1]);
-    if (d.getDate() === +m[1]) out.date = isoOf(d); t = t.replace(m[0], ' ');
-  }
-  t = t.replace(/\b(at|on|for|with)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-  out.title = t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
-  return out;
-}
-function calPreview(text) {
-  if (!text.trim()) return '';
-  const p = calParse(text), c = (k, v) => `<span class="cal-pv"><span>${k}</span> <b>${esc(v)}</b></span>`;
-  return '<span class="muted">Will add:</span>' + c('What', p.title || '(add a title)') + c('When', calFull(p.date) + (p.time ? ' ' + p.time : ' · all day'))
-    + c('Who', p.who.join(', ') || 'Everyone') + (p.rep !== 'none' ? c('Repeats', CAL_REPS.find(x => x[0] === p.rep)[1]) : '') + c('Alerts', '1 week before, morning of');
-}
-
 /* ---------- the page ---------- */
 function calEvBtn(e) {
   return `<button type="button" class="cal-ev ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}" title="${esc((e.allDay ? '' : e.time + ' ') + e.title)}">${e.allDay ? '' : `<span class="cal-t">${esc(e.time)}</span> `}${esc(e.title)}</button>`;
@@ -2970,18 +2928,13 @@ function viewCalendar() {
   for (let i = 0; i < g.n; i++) {
     const k = addDays(g.start, i), d = parseISO(k), ev = calOn(k), out = d.getMonth() !== m;
     const bh = calBH(k);
-    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${ev.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-new" data-d="${k}" aria-label="Add an event on ${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
+    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${ev.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${ev.length ? (ev.length === 1 ? 'Open ' + esc(ev[0].title) + ' on ' : 'Open the ' + ev.length + ' events on ') : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
       ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${ev.slice(0, 3).map(calEvBtn).join('')}${ev.length > 3 ? `<span class="cal-more">+${ev.length - 3} more</span>` : ''}</div>`;
   }
   let agenda = ''; // phones: the month as a list, as the grid is too small to read there
   for (let i = 0; i < g.n; i++) { const k = addDays(g.start, i); if (parseISO(k).getMonth() !== m) continue; const ev = calOn(k), bh = calBH(k); if (ev.length || bh) agenda += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h${k === t ? ' now' : ''}">${esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(calEvBtn).join('')}</div>`; }
   const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-  const qa = `<form class="cal-qa" id="cal-qa-form" autocomplete="off">
-      <label for="cal-qa">Quick add <span class="muted">– type it how you'd say it</span></label>
-      <div class="cal-qa-row"><input id="cal-qa" maxlength="120" placeholder="e.g. ${esc(['Dentist', calPeople()[0], 'Tue 3pm'].filter(Boolean).join(' '))}"><button type="button" class="btn" data-act="cal-qa-details">Add details…</button><button type="submit" class="btn primary">Add</button></div>
-      <div class="cal-qa-prev" id="cal-qa-prev" aria-live="polite"></div>
-      <div class="cal-tpls"><span class="muted small">Or start from:</span>${CAL_TPL.map(([l], i) => `<button type="button" class="chip act" data-act="cal-tpl" data-n="${i}">${esc(l)}</button>`).join('')}</div></form>`;
-  return `<div class="cal-top"><h2>Family calendar</h2></div>${calAlertBox()}<section class="panel cal-add">${qa}</section>
+  return `<div class="cal-top"><h2>Family calendar</h2></div>${calAlertBox()}
     <div class="cal-wrap">
       <section class="panel cal-month" aria-label="${esc(month)}">
         <div class="cal-bar"><button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">${DR_PREV}</button><b>${esc(month)}</b><button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">${DR_NEXT}</button>
@@ -3056,22 +3009,25 @@ async function calSave(f) {
   return ev;
 }
 const calDone = (f, verb) => `${verb} ${f.title} on ${calFull(f.date)}${f.allDay ? '' : ' at ' + f.time}.`;
-async function calQuick(text) {
-  const p = calParse(text);
-  const f = { id: null, title: p.title, who: p.who, date: p.date, allDay: !p.time, time: p.time || '09:00', end: '', rep: p.rep, rem: '10080', morn: true, where: '', notes: '' };
-  if (!p.title) { calNewForm(f); return; }
-  try { $('#cal-qa').value = ''; CAL.view = [parseISO(f.date).getFullYear(), parseISO(f.date).getMonth()]; await calSave(f); toast(calDone(f, 'Added')); }
-  catch { toast('Couldn\'t save it to OneDrive. Check you\'re online and try again.', true); }
+// a day in the month: one event opens it, several give a list to pick from, none adds a new one on that date
+function calDayClick(k) {
+  const ev = calOn(k);
+  if (!ev.length) return calNewForm({ date: k });
+  if (ev.length === 1) return calOpenEvent(ev[0].id);
+  $('#cal-day-h').textContent = calFull(k) + (calBH(k) ? ' · ' + calBH(k) : '');
+  $('#cal-day-list').innerHTML = ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-pick" data-id="${esc(e.id)}"><i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small></span></button>`).join('');
+  openSheet('cal-day-sheet');
 }
-
 document.addEventListener('click', e => {
+  const cell = e.target.closest('.cal-cell'); // a tap on the empty part of a day counts as a tap on its date
+  if (cell && !e.target.closest('button')) { const n = cell.querySelector('.cal-num'); if (n) calDayClick(n.dataset.d); return; }
   const el = e.target.closest('[data-act^="cal-"]'); if (!el) return;
   const a = el.dataset.act;
   if (a === 'cal-prev' || a === 'cal-next') { const d = a === 'cal-prev' ? -1 : 1; let [y, m] = CAL.view; m += d; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } CAL.view = [y, m]; render(); }
   else if (a === 'cal-today') { CAL.view = null; render(); }
   else if (a === 'cal-new') calNewForm(el.dataset.d ? { date: el.dataset.d } : {});
-  else if (a === 'cal-tpl') { const t = CAL_TPL[+el.dataset.n]; if (t) calNewForm(Object.assign({ end: '' }, t[1])); }
-  else if (a === 'cal-qa-details') { const q = $('#cal-qa').value.trim(); if (!q) { calNewForm(); return; } const p = calParse(q); $('#cal-qa').value = ''; $('#cal-qa-prev').innerHTML = ''; calNewForm({ title: p.title, who: p.who, date: p.date, allDay: !p.time, time: p.time || '09:00', end: '', rep: p.rep }); }
+  else if (a === 'cal-day') calDayClick(el.dataset.d);
+  else if (a === 'cal-pick') { closeSheets(); calOpenEvent(el.dataset.id); }
   else if (a === 'cal-open') calOpenEvent(el.dataset.id);
   else if (a === 'cal-who') { const f = CAL.form, n = el.dataset.n; if (!f) return; if (n === 'Everyone') f.who = []; else f.who = f.who.includes(n) ? f.who.filter(x => x !== n) : [...f.who, n]; calFormPaint(); }
   else if (a === 'cal-del') {
@@ -3082,12 +3038,10 @@ document.addEventListener('click', e => {
     });
   }
 });
-document.addEventListener('input', e => { if (e.target.id === 'cal-qa') { const p = $('#cal-qa-prev'); if (p) p.innerHTML = calPreview(e.target.value); } });
 document.addEventListener('change', e => { if (['cal-allday', 'cal-rem', 'cal-morn'].includes(e.target.id)) calFormPaint(); });
 document.addEventListener('submit', async e => {
   const f = e.target;
-  if (f.id === 'cal-qa-form') { e.preventDefault(); const q = $('#cal-qa').value.trim(); if (q) calQuick(q); else toast('Type an event first, e.g. Dentist Tue 3pm.'); }
-  else if (f.id === 'cal-people-form') {
+  if (f.id === 'cal-people-form') {
     e.preventDefault();
     const names = [...new Set($('#cal-people').value.split(',').map(x => x.trim().slice(0, 30)).filter(x => x && x.toLowerCase() !== 'everyone'))].slice(0, 10);
     S.layout = Object.assign({}, S.layout, { calPeople: names }); render(); if (railPop === 'gear') paintPop();
