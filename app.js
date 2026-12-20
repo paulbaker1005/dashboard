@@ -2838,9 +2838,8 @@ function jobsOpen(jobs) {
     ${sorted.length ? `<div class="hs-jobs">${sorted.map(one).join('')}</div>` : '<div class="empty">Nothing logged yet. Ideas: gutters, smoke alarm test, solar panel check, EV charger check, extractor fan filters.</div>'}`;
 }
 /* ---------- family calendar (#calendar): kept in the dashboard's own data file in OneDrive (S.cal.events), no Outlook.
-   Alerts, two ways, no push and no email:
-   1. In the dashboard: the Overview and Calendar pages show "Today" and "Coming up" alerts (1 week before, and on the day).
-   2. On a phone: "Add to iPhone calendar" saves the event as a .ics file with its alerts, which the phone's Calendar app then raises.
+   Alerts show in the dashboard only (no phone, push or email alerts): the Overview and Calendar pages show "Today" and
+   "Coming up" alerts (1 week before, and on the day).
    Who an event is for is a list of the family's names (set on the Calendar page, saved with your data). ---------- */
 const CAL_REMS = [['', 'No alert'], ['15', '15 min before'], ['60', '1 hour before'], ['eve', 'Evening before (19:00)'], ['1440', '1 day before'], ['10080', '1 week before']];
 const CAL_REPS = [['none', "Doesn't repeat"], ['daily', 'Every day'], ['weekly', 'Every week'], ['fortnightly', 'Every 2 weeks'], ['monthly', 'Every month'], ['yearly', 'Every year']];
@@ -2933,36 +2932,6 @@ function calPreview(text) {
     + c('Who', p.who.join(', ') || 'Everyone') + (p.rep !== 'none' ? c('Repeats', CAL_REPS.find(x => x[0] === p.rep)[1]) : '') + c('Alerts', '1 week before, morning of');
 }
 
-/* ---------- phone alerts: the event as a .ics file, with its alerts, for the phone's Calendar app ---------- */
-function calIcs(f) {
-  const tx = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-  const d8 = iso => iso.replace(/-/g, ''), hm = t => t.replace(':', '') + '00';
-  const st = f.allDay ? 0 : tmins(f.time), lines = [];
-  const alarm = (trig, what) => lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${tx(what)}`, `TRIGGER:${trig}`, 'END:VALARM');
-  const before = mins => mins >= 0 ? `-PT${mins}M` : `PT${-mins}M`; // minutes before the start (negative: after it, as for all-day events)
-  const end = f.allDay ? '' : (f.end && f.end > f.time ? f.end : tfmt(Math.min(st + 60, 23 * 60 + 59)));
-  lines.push('BEGIN:VEVENT', `UID:${f.id}@household-dashboard`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`, `SUMMARY:${tx(f.title)}`);
-  if (f.allDay) lines.push(`DTSTART;VALUE=DATE:${d8(f.date)}`, `DTEND;VALUE=DATE:${d8(addDays(f.date, 1))}`);
-  else lines.push(`DTSTART:${d8(f.date)}T${hm(f.time)}`, `DTEND:${d8(f.date)}T${hm(end)}`); // local (floating) time: the phone's own time zone
-  const rr = { daily: 'FREQ=DAILY', weekly: 'FREQ=WEEKLY', fortnightly: 'FREQ=WEEKLY;INTERVAL=2', monthly: 'FREQ=MONTHLY', yearly: 'FREQ=YEARLY' }[f.rep];
-  if (rr) lines.push(`RRULE:${rr}`);
-  if (f.where) lines.push(`LOCATION:${tx(f.where)}`);
-  const note = [f.who.length ? 'For: ' + f.who.join(', ') : '', f.notes].filter(Boolean).join('\n'); if (note) lines.push(`DESCRIPTION:${tx(note)}`);
-  if (f.rem === '10080') alarm(before(f.allDay ? 7 * 1440 - 420 : 10080), f.title + ' in 1 week'); // all day: 07:00 a week before
-  else if (f.rem === '1440') alarm(before(f.allDay ? 1440 - 420 : 1440), f.title + ' tomorrow');
-  else if (f.rem === 'eve') alarm(before(st + 300), f.title + ' tomorrow');
-  else if (f.rem) alarm(before(+f.rem), f.title);
-  if (f.morn) alarm(before(f.allDay ? -420 : st > 480 ? st - 420 : 60), 'Today: ' + f.title); // 07:00 on the day, or an hour before an early start
-  lines.push('END:VEVENT');
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Household dashboard//Family calendar//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', ...lines, 'END:VCALENDAR'].join('\r\n') + '\r\n';
-}
-function calDownloadIcs(f) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([calIcs(f)], { type: 'text/calendar;charset=utf-8' }));
-  a.download = (f.title || 'event').replace(/[^\w\- ]+/g, '').trim().slice(0, 40) + '.ics';
-  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-}
-
 /* ---------- the page ---------- */
 function calEvBtn(e) {
   return `<button type="button" class="cal-ev ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}" title="${esc((e.allDay ? '' : e.time + ' ') + e.title)}">${e.allDay ? '' : `<span class="cal-t">${esc(e.time)}</span> `}${esc(e.title)}</button>`;
@@ -3012,7 +2981,7 @@ function calHelp() {
   return `<section class="panel cal-help"><div class="panel-h"><h3>How the alerts work</h3></div>
     <ol><li>Events are saved in the dashboard's own data file in OneDrive. No Outlook or other account is needed.</li>
       <li><b>In the dashboard:</b> alerts show at the top of Overview and Calendar, from <b>1 week before</b> and on <b>the day</b>.</li>
-      <li><b>On your iPhone:</b> open an event and tap <b>Add to iPhone calendar</b>. The phone's Calendar app then gives both alerts, even with the dashboard closed. Each person does this on their own phone.</li></ol>
+      <li>Alerts only show in the dashboard. Nothing is sent to phones, and no push or email.</li></ol>
     <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
       <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Sam, Alex, Ellie, Jack"><button type="submit" class="btn small">Save</button></div>
       ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form></section>`;
@@ -3042,7 +3011,7 @@ function calFormPaint() {
   $('#cal-times').hidden = $('#cal-allday').checked;
   const rem = $('#cal-rem').value, morn = $('#cal-morn').checked;
   $('#cal-sum').textContent = !rem && !morn ? 'No alerts. The event still shows on the calendar.'
-    : `Alerts: ${[rem ? calRemText(rem).toLowerCase() : '', morn ? 'morning of the day (07:00)' : ''].filter(Boolean).join(', and ')}. Shown in the dashboard, and on your iPhone once you tap Add to iPhone calendar.`;
+    : `Alerts: ${[rem ? calRemText(rem).toLowerCase() : '', morn ? 'morning of the day (07:00)' : ''].filter(Boolean).join(', and ')}. Shown at the top of Overview and Calendar.`;
 }
 function calNewForm(pre) {
   calFormFill(Object.assign({ id: null, title: '', who: [], date: todayISO(), allDay: false, time: '09:00', end: '10:00', rep: 'none', rem: '10080', morn: true, where: '', notes: '' }, pre || {}));
@@ -3073,7 +3042,7 @@ async function calQuick(text) {
   const p = calParse(text);
   const f = { id: null, title: p.title, who: p.who, date: p.date, allDay: !p.time, time: p.time || '09:00', end: '', rep: p.rep, rem: '10080', morn: true, where: '', notes: '' };
   if (!p.title) { calNewForm(f); return; }
-  try { $('#cal-qa').value = ''; CAL.view = [parseISO(f.date).getFullYear(), parseISO(f.date).getMonth()]; await calSave(f); toast(calDone(f, 'Added') + ' Open it to add it to your iPhone.'); }
+  try { $('#cal-qa').value = ''; CAL.view = [parseISO(f.date).getFullYear(), parseISO(f.date).getMonth()]; await calSave(f); toast(calDone(f, 'Added')); }
   catch { toast('Couldn\'t save it to OneDrive. Check you\'re online and try again.', true); }
 }
 
@@ -3087,15 +3056,9 @@ document.addEventListener('click', e => {
   else if (a === 'cal-qa-details') { const q = $('#cal-qa').value.trim(); if (!q) { calNewForm(); return; } const p = calParse(q); $('#cal-qa').value = ''; $('#cal-qa-prev').innerHTML = ''; calNewForm({ title: p.title, who: p.who, date: p.date, allDay: !p.time, time: p.time || '09:00', end: '', rep: p.rep }); }
   else if (a === 'cal-open') calOpenEvent(el.dataset.id);
   else if (a === 'cal-who') { const f = CAL.form, n = el.dataset.n; if (!f) return; if (n === 'Everyone') f.who = []; else f.who = f.who.includes(n) ? f.who.filter(x => x !== n) : [...f.who, n]; calFormPaint(); }
-  else if (a === 'cal-ics') {
-    const x = calReadForm(), err = $('#cal-err');
-    if (!x.title || !x.date) { err.textContent = 'Add what the event is and its date first.'; err.hidden = false; return; }
-    if (!x.id) x.id = 'ev-new-' + Date.now().toString(36);
-    calDownloadIcs(x);
-  }
   else if (a === 'cal-del') {
     const f = CAL.form; if (!f || !f.id) return;
-    askConfirm(`Delete ${f.title}?`, f.rep && f.rep !== 'none' ? 'This deletes every repeat of it from the family calendar. If you added it to a phone, delete it there too.' : 'This deletes it from the family calendar. If you added it to a phone, delete it there too.', 'Delete', async () => {
+    askConfirm(`Delete ${f.title}?`, f.rep && f.rep !== 'none' ? 'This deletes every repeat of it from the family calendar..' : 'This deletes it from the family calendar.', 'Delete', async () => {
       S.cal = Object.assign({}, S.cal, { events: calList().filter(x => x.id !== f.id) }); closeSheets(); render();
       try { await saveFin(); toast(`Deleted ${f.title}.`); } catch {}
     });
