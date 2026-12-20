@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- Security policy: scripts only from this site; data may only be sent to Microsoft sign-in, Microsoft Graph and OneDrive -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; img-src 'self' data: blob:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.sharepoint.com https://*.livefilestore.com https://api.onedrive.com https://www.gov.uk; frame-src 'self' https://login.microsoftonline.com https://login.live.com; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; img-src 'self' data: blob:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.1drv.com https://*.microsoftpersonalcontent.com https://*.sharepoint.com https://*.livefilestore.com https://api.onedrive.com https://www.gov.uk; frame-src 'self' https://login.microsoftonline.com https://login.live.com; object-src 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -766,6 +766,52 @@ button.cal-tag{cursor:pointer;min-height:36px;background:var(--surface);color:va
 .cp2{--cp-bg:var(--amber-soft);--cp-fg:var(--fg);--cp-dot:var(--amber)}.cp3{--cp-bg:var(--good-soft);--cp-fg:var(--fg);--cp-dot:var(--good)}
 .cp4{--cp-bg:var(--bad-soft);--cp-fg:var(--fg);--cp-dot:var(--bad)}.cp-all{--cp-bg:var(--surface-2);--cp-fg:var(--fg);--cp-dot:var(--muted)}
 @media (max-width:699px){.cal-grid .cal-ev,.cal-more,.cal-grid .cal-bh{display:none}.cal-cell{min-height:46px;align-items:center}.cal-cell .cal-num{align-self:center}.cal-agenda{display:block;border-top:1px solid var(--line);padding-top:12px}.cal-bar b{min-width:0;flex:1}.cal-cell.has .cal-num{box-shadow:inset 0 -3px 0 var(--amber)}}
+/* holidays on the family calendar: each has its own colour (hc0-hc7) */
+.hc0{--hc:#14B8A6}.hc1{--hc:#F97316}.hc2{--hc:#0EA5E9}.hc3{--hc:#EC4899}.hc4{--hc:#84CC16}.hc5{--hc:#8B5CF6}.hc6{--hc:#EAB308}.hc7{--hc:#EF4444}
+.hc0,.hc1,.hc2,.hc3,.hc4,.hc5,.hc6,.hc7{--cp-bg:color-mix(in srgb,var(--hc) 22%,var(--surface));--cp-fg:var(--fg);--cp-dot:var(--hc)}
+.hol-bar{display:block;width:calc(100% + 10px);margin:0 -5px;min-height:18px;border:0;padding:2px 8px;font:inherit;font-size:11px;font-weight:700;line-height:14px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:color-mix(in srgb,var(--hc) 40%,var(--surface));color:var(--fg);cursor:pointer}
+.hol-bar.s{margin-left:0;width:calc(100% + 5px);border-radius:6px 0 0 6px;box-shadow:inset 3px 0 0 var(--hc)}.hol-bar.e{margin-right:0;width:calc(100% + 5px);border-radius:0 6px 6px 0}.hol-bar.s.e{width:100%;border-radius:6px}
+.cal-cell:nth-child(7n) .hol-bar:not(.e){width:calc(100% + 5px);margin-right:0}
+.hol-ev{box-shadow:inset 3px 0 0 var(--hc)}
+.panel-h .btn{margin-left:auto}
+.hol-cards{display:flex;flex-direction:column;gap:8px}
+.hol-card{display:flex;gap:10px;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--fg);font:inherit;cursor:pointer}
+.hol-card i{flex:0 0 6px;border-radius:4px;background:var(--hc)}.hol-card>span{display:flex;flex-direction:column;gap:2px;min-width:0}.hol-card small{font-size:12px;color:var(--muted)}
+.hol-card small.hol-owe{color:var(--warn);font-weight:600}.hol-card small.hol-paid{color:var(--good);font-weight:600}.hol-card small.hol-pp.bad{color:var(--bad);font-weight:700}.hol-card small.hol-pp.warn{color:var(--warn);font-weight:700}
+.hol-past summary{cursor:pointer;font-size:13px;font-weight:600;margin:12px 0 8px;color:var(--muted)}
+.banner.hol-alert{display:block;width:100%;text-align:left;font:inherit;cursor:pointer;border:0;margin-bottom:10px}.banner.hol-alert.bad{background:var(--bad-soft);color:var(--fg)}.banner.hol-alert.bad b{color:var(--bad)}.banner.hol-alert.warn{background:var(--warn-soft);color:var(--fg)}.banner.hol-alert.warn b{color:var(--warn)}
+.hol-alert-in{padding:10px 12px;border-radius:10px;font-size:13px;display:flex;flex-direction:column;gap:2px;background:var(--surface-2)}.hol-alert-in.bad{background:var(--bad-soft)}.hol-alert-in.bad b{color:var(--bad)}.hol-alert-in.warn{background:var(--warn-soft)}.hol-alert-in.warn b{color:var(--warn)}
+#hol-alerts{display:flex;flex-direction:column;gap:8px}#hol-alerts:empty{display:none}
+.hol-d{display:flex;flex-direction:column;gap:12px}
+.hol-head{display:flex;gap:12px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--hc) 16%,var(--surface))}.hol-head i{flex:0 0 6px;border-radius:4px;background:var(--hc)}
+.hol-head div{display:flex;flex-direction:column;gap:2px;min-width:0}.hol-head b{font-size:17px}.hol-head span{font-size:13px;color:var(--muted)}
+.hol-money{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.hol-money div{padding:10px;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:2px}.hol-money span{font-size:12px;color:var(--muted)}.hol-money b{font-size:16px;font-variant-numeric:tabular-nums}.hol-money .owe b{color:var(--warn)}
+.hol-h{font-size:14px;margin:6px 0 0}
+.hol-pays{display:flex;flex-direction:column;gap:6px}.hol-pay{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.hol-pay>span{display:flex;flex-direction:column;min-width:0}.hol-pay small{font-size:12px;color:var(--muted)}.hol-pay.bad{border-color:var(--bad)}.hol-pay.warn{border-color:var(--warn)}.hol-pay.good small{color:var(--good)}
+.hol-days{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.hol-day{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);font-size:13px}.hol-day:last-child{border-bottom:0}.hol-day.free{color:var(--muted)}.hol-day-h{font-weight:600}
+.hol-it{display:flex;gap:8px}.hol-it .cal-t{min-width:40px;color:var(--muted)}
+.hol-box{padding:10px 12px;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:4px;font-size:13px}
+.hol-kv{display:flex;justify-content:space-between;gap:10px}.hol-kv span{color:var(--muted)}.hol-kv b{font-weight:600;text-align:right}
+.hol-map{color:var(--accent);font-size:13px}
+.hol-stops{width:100%;font-size:12px;border-collapse:collapse;margin-top:4px}.hol-stops th{text-align:left;color:var(--muted);font-weight:600}.hol-stops td,.hol-stops th{padding:4px 6px}
+.hol-notes{white-space:pre-wrap;font-size:13px;margin:0}
+.hol-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.sheet.hol-sheet{max-width:760px}.hol-body{display:flex;flex-direction:column;gap:14px}
+.hol-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(128px,100%),1fr));gap:10px 12px}.hol-grid .wide{grid-column:1/-1}
+.hol-sec{border:1px solid var(--line);border-radius:12px;padding:8px 12px}.hol-sec>summary{cursor:pointer;font-weight:600;font-size:14px;display:flex;align-items:center;gap:8px;min-height:36px}.hol-sec[open]>summary{margin-bottom:8px}.hol-sec>.btn{margin:2px 0 6px}
+.hol-row{border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px;background:var(--surface-2)}
+.hol-row-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:13px}
+.hol-sub{margin-top:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}.hol-sub>.hol-stop{align-self:stretch}
+.hol-stop{display:grid;grid-template-columns:1.1fr 1.6fr .9fr .9fr auto;gap:8px;align-items:end}
+@media (max-width:560px){.hol-stop{grid-template-columns:1fr 1fr;padding-bottom:8px;border-bottom:1px solid var(--line)}.hol-stop .hol-x{grid-column:2;justify-self:end}}
+.hol-chk{align-self:end;min-height:44px}
+.hol-cols{display:flex;gap:8px;flex-wrap:wrap}.hol-col{width:34px;height:34px;border-radius:50%;border:3px solid transparent;background:var(--hc);cursor:pointer;box-shadow:inset 0 0 0 2px var(--surface)}.hol-col.on{border-color:var(--fg)}
+.hol-read .note{margin:0 0 8px}.hol-read-acts{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.file-btn{cursor:pointer;display:inline-flex;align-items:center}
+.hol-claude{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--accent-soft)}.hol-claude .note{margin:4px 0 0}
+.hol-read-msg{margin:8px 0 0;font-size:13px;font-weight:600;color:var(--good)}.hol-read-msg.bad{color:var(--bad)}
+.hol-tip{margin:-6px 0 0}
+@media (max-width:699px){.cal-grid .hol-bar{align-self:stretch;height:5px;min-height:5px;padding:0;font-size:0;line-height:0;background:var(--hc);box-shadow:none}.hol-day{grid-template-columns:78px minmax(0,1fr)}}
 /* desktop: glass rail | page | docked details panel */
 @media (min-width:1024px){
   :root{--rail-w:68px;--insp-w:420px}
@@ -1285,11 +1331,25 @@ body::before{background:var(--bg)}
   </form>
 </div>
 
+<!-- Calendar: add or change a holiday (built by holPaintForm in app.js) -->
+<div class="sheet-back" id="hol-sheet" hidden>
+  <form class="sheet hol-sheet" id="hol-form" autocomplete="off" novalidate>
+    <h3 id="hol-title-h">Add holiday</h3>
+    <div id="hol-body" class="hol-body"></div>
+    <p class="cal-err" id="hol-err" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn ghost danger" id="hol-del" data-act="hol-del" style="margin-right:auto">Delete</button>
+      <button type="button" class="btn" data-act="close-sheet">Cancel</button>
+      <button type="submit" class="btn primary" id="hol-save">Save holiday</button>
+    </div>
+  </form>
+</div>
+
 <div class="sheet-back" id="cal-day-sheet" hidden>
   <div class="sheet">
     <h3 id="cal-day-h">Events</h3>
     <div class="cal-day-list" id="cal-day-list"></div>
-    <div class="sheet-actions"><button type="button" class="btn" data-act="close-sheet">Close</button></div>
+    <div class="sheet-actions"><button type="button" class="btn" id="cal-day-add" data-act="cal-new">+ Add event</button><button type="button" class="btn" data-act="close-sheet">Close</button></div>
   </div>
 </div>
 <div class="sheet-back" id="confirm-sheet" hidden>
@@ -1319,6 +1379,6 @@ body::before{background:var(--bg)}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-20k"></script>
+<script src="app.js?v=2026-12-20l"></script>
 </body>
 </html>

@@ -261,12 +261,12 @@ async function putSibling(name, text) { // saves a file beside the data file, in
 }
 // The phone alerts (morning job, due_alerts.py) read due-list.json: label, date and lead time of the reminders worth an alert.
 // Left out on purpose: NHBC warranty, EPC, appliance warranties and house maintenance jobs. Dates only; no amounts or numbers.
-const ALERT_RIDS = /^(pol:|veh:|mort:|energy:|id:|sav:|note:|home:boiler$)/;
+const ALERT_RIDS = /^(pol:|veh:|mort:|energy:|id:|sav:|note:|home:boiler$|hol:(pp|pay|ci):)/; // hol: holidays (passport problem, balance to pay, check-in opens)
 async function saveDueList() {
   if (S.mode !== 'graph' || G.viewer || !G.parent || !S.loadedFin) return;
   try { // never let this get in the way of saving your data
     const hid = (S.layout && S.layout.dueHide) || {};
-    const items = renewals().filter(r => ALERT_RIDS.test(r.rid)).map(r => ({ rid: r.rid, label: r.label, date: r.date, lead: r.lead, hidden: hid[r.rid] === r.date })).sort((a, b) => a.rid.localeCompare(b.rid));
+    const items = renewals().filter(r => ALERT_RIDS.test(r.rid)).map(r => ({ rid: r.rid, label: r.label, date: r.date, lead: r.plead || r.lead, hidden: hid[r.rid] === r.date })).sort((a, b) => a.rid.localeCompare(b.rid));
     const key = JSON.stringify(items); if (key === G.dueSaved) return;
     await putSibling('due-list.json', JSON.stringify({ updatedAt: new Date().toISOString(), items }, null, 1)); G.dueSaved = key;
   } catch {}
@@ -698,8 +698,9 @@ function renewals() {
   const dd = docsDone().sort(); // documents whose keep-until date has passed: one line for all of them
   if (dd.length) { const date = dd[dd.length - 1]; out.push({ rid: 'docs', label: `${dd.length} document${dd.length === 1 ? '' : 's'} can be deleted`, detail: 'Keep-until date passed', date, days: daysUntil(date), lead: 0, kind: 'docs', tag: 'review' }); }
   try { out.push(...calDue()); } catch {} // family calendar events with an alert set
+  try { out.push(...holDue()); } catch {} // holidays (holiday.js): passports, balances to pay, flight check-in
   out.forEach(r => { if (r.lead == null) r.lead = DUE_LEAD[r.kind] || DUE_LEAD.other; }); // a mortgage rate ending shows 100 days ahead
-  return out.sort((a, b) => a.days - b.days);
+  return out.sort((a, b) => (b.tone === 'bad') - (a.tone === 'bad') || a.days - b.days); // a passport alert comes first, whatever its date
 }
 // how many days before its date a reminder starts showing (Due pills, the bell and the panel's alert)
 const DUE_LEAD = { energy: 60, id: 183, nhbc: 183, other: 45 };
@@ -718,6 +719,7 @@ const idPeople = ins => {
 };
 function dueAction(r) {
   if (r.kind === 'cal') return `data-act="cal-open" data-id="${esc(r.calId)}"`;
+  if (r.kind === 'hol') return `data-act="hol-open" data-id="${esc(r.tripId)}"`;
   if (r.kind === 'docs') return 'data-act="go" data-r="documents"';
   if (r.kind === 'id') return 'data-act="go" data-r="insurance"';
   if (r.kind === 'nhbc' || r.kind === 'house') return `data-act="go-pick" data-r="property" data-p="property" data-k="${r.kind === 'nhbc' ? 'facts' : 'log'}"`;
@@ -752,7 +754,7 @@ function renderDue() {
   if (!due.length) { el.innerHTML = ''; return; }
   const short = l => l.replace('Car insurance', 'Car ins.').replace('Warranty · ', '').replace(' · ', ' ');
   const shown = due.slice(0, 3);
-  el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<span class="due-item ${r.tag ? '' : r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : ''}"><button class="due-pill" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(r.tag || when(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></span>`).join('')
+  el.innerHTML = '<span class="due-lab">Due</span>' + shown.map(r => `<span class="due-item ${r.tone || (r.tag ? '' : r.days < 0 ? 'bad' : r.days <= 14 ? 'warn' : '')}"><button class="due-pill" ${dueAction(r)} title="${esc(r.label)}: ${esc(fmtDate(r.date))}">${esc(short(r.label))}<b>${esc(r.tag || when(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></span>`).join('')
     + (due.length > shown.length ? `<span class="due-more" title="${esc(due.slice(3).map(r => r.label + ' ' + fmtDate(r.date)).join(', '))}">+${due.length - shown.length}</span>` : '');
 }
 // a car's battery from ev-status.json (the 7pm EV job): the car's "ev" field in the data file names its entry there
@@ -2916,9 +2918,9 @@ function calEvBtn(e) {
 function calUpcoming(days, compact) {
   const t = todayISO(); let h = '';
   for (let i = 0; i < days; i++) {
-    const k = addDays(t, i), ev = calOn(k), bh = calBH(k); if (!ev.length && !bh) continue;
+    const k = addDays(t, i), ev = calOn(k), bh = calBH(k), hi = holItemsOn(k); if (!ev.length && !bh && !hi.length) continue;
     h += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}">
-      <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}</div>`;
+      <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}${hi.map(holUp).join('')}</div>`;
   }
   return h || `<div class="empty">Nothing in the next ${days} days.</div>`;
 }
@@ -2928,20 +2930,22 @@ function viewCalendar() {
   let cells = '';
   for (let i = 0; i < g.n; i++) {
     const k = addDays(g.start, i), d = parseISO(k), ev = calOn(k), out = d.getMonth() !== m;
-    const bh = calBH(k);
-    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${ev.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${ev.length ? (ev.length === 1 ? 'Open ' + esc(ev[0].title) + ' on ' : 'Open the ' + ev.length + ' events on ') : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
-      ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${ev.slice(0, 3).map(calEvBtn).join('')}${ev.length > 3 ? `<span class="cal-more">+${ev.length - 3} more</span>` : ''}</div>`;
+    const bh = calBH(k), hi = holItemsOn(k), chips = [...hi.map(holChip), ...ev.map(calEvBtn)];
+    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${ev.length || hi.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${ev.length + hi.length ? (ev.length + hi.length === 1 ? 'Open ' + esc(ev.length ? ev[0].title : hi[0].text) + ' on ' : 'Open the ' + (ev.length + hi.length) + ' things on ') : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
+      ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${holCell(k, g.start)}${chips.slice(0, 3).join('')}${chips.length > 3 ? `<span class="cal-more">+${chips.length - 3} more</span>` : ''}</div>`;
   }
   const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-  return `<div class="cal-top"><h2>Family calendar</h2></div>
+  holDrawer();
+  return `<div class="cal-top"><h2>Family calendar</h2></div>${holAlertBanner()}
     <div class="cal-wrap">
       <section class="panel cal-month" aria-label="${esc(month)}">
         <div class="cal-bar"><button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">${DR_PREV}</button><b>${esc(month)}</b><button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">${DR_NEXT}</button>
-          <button type="button" class="btn small" data-act="cal-today">Today</button><button type="button" class="btn primary small cal-new" data-act="cal-new">+ Add event</button></div>
+          <button type="button" class="btn small" data-act="cal-today">Today</button><button type="button" class="btn small cal-new" data-act="hol-new">+ Add holiday</button><button type="button" class="btn primary small" data-act="cal-new">+ Add event</button></div>
         <div class="cal-grid" role="presentation">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w, i) => `<div class="cal-wd${i > 4 ? ' off' : ''}">${w}</div>`).join('')}${cells}</div>
       </section>
       <aside class="cal-side">
         <section class="panel"><div class="panel-h"><h3>Next 7 days</h3></div>${calUpcoming(7)}</section>
+        ${holPanel()}
       </aside>
     </div>`;
 }
@@ -3008,11 +3012,13 @@ async function calSave(f) {
 const calDone = (f, verb) => `${verb} ${f.title} on ${calFull(f.date)}${f.allDay ? '' : ' at ' + f.time}.`;
 // a day in the month: one event opens it, several give a list to pick from, none adds a new one on that date
 function calDayClick(k) {
-  const ev = calOn(k);
-  if (!ev.length) return calNewForm({ date: k });
-  if (ev.length === 1) return calOpenEvent(ev[0].id);
+  const ev = calOn(k), hi = holItemsOn(k);
+  if (!ev.length && !hi.length) return calNewForm({ date: k });
+  if (ev.length === 1 && !hi.length) return calOpenEvent(ev[0].id);
+  if (!ev.length && new Set(hi.map(x => x.t.id)).size === 1 && !PHONE.matches) return holOpen(hi[0].t.id);
   $('#cal-day-h').textContent = calFull(k) + (calBH(k) ? ' · ' + calBH(k) : '');
-  $('#cal-day-list').innerHTML = ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-pick" data-id="${esc(e.id)}"><i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small></span></button>`).join('');
+  $('#cal-day-add').dataset.d = k;
+  $('#cal-day-list').innerHTML = hi.map(holUp).join('') + ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-pick" data-id="${esc(e.id)}"><i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small></span></button>`).join('');
   openSheet('cal-day-sheet');
 }
 document.addEventListener('click', e => {
@@ -3055,6 +3061,418 @@ document.addEventListener('submit', async e => {
     finally { CAL.saving = false; btn.disabled = false; }
   }
 });
+
+/* ---------- holidays on the family calendar (#calendar): kept with the events in the dashboard's data file (S.cal.trips).
+   A holiday holds its flights, hotels, cruise sailings and stops, parking, excursions, the companies it was booked with,
+   and the payments (deposit, balance) with their due dates. Each holiday has its own colour on the calendar.
+   Alerts (bell, Due bar, and the 09:00 phone alerts via due-list.json):
+   - passport: red if a traveller's passport has expired by the last day of the holiday, amber if under 6 months are left then
+   - balances still to pay: from 30 days before (phone: 14 days before and on the day)
+   - flight check-in: the day before it opens and on the day (phone the same)
+   The reader (holiday-read.js, loaded only when used) fills the form from pasted email text, .eml, PDF or a photo, on the device.
+   ---------- */
+const HOL = { form: null, saving: false, busy: false };
+const HOL_COLS = ['Teal', 'Orange', 'Sky', 'Pink', 'Lime', 'Purple', 'Gold', 'Red'];
+const HOL_COVERS = ['', 'Package (flights and hotel)', 'Flights', 'Hotel', 'Cruise', 'Parking', 'Excursions', 'Car hire', 'Transfers', 'Travel insurance', 'Other'];
+const HOL_BOARDS = ['', 'Room only', 'Self catering', 'Bed and breakfast', 'Half board', 'Full board', 'All inclusive'];
+const HOL_PARK = ['', 'Meet and greet', 'Park and ride', 'On airport', 'Off airport', 'Valet'];
+// each section of the form: [field, label, type, options]; types: text, date, time, money, num, select, check, wide (text over the full width)
+const HOL_SECT = {
+  bookings: { title: 'Booked with', one: 'Company', add: 'Add a company', fields: [['company', 'Company', 'text'], ['covers', 'What it covers', 'select', HOL_COVERS], ['ref', 'Booking ref', 'text'], ['price', 'Total price (£)', 'money'], ['contact', 'Phone or website', 'wide']] },
+  flights: { title: 'Flights', one: 'Flight', add: 'Add a flight', fields: [['date', 'Date', 'date'], ['no', 'Flight number', 'text'], ['from', 'From (airport)', 'text'], ['to', 'To (airport)', 'text'], ['dep', 'Departs', 'time'], ['arr', 'Lands', 'time'], ['arrDate', 'Lands on (if a later day)', 'date'], ['checkin', 'Check-in opens (hours before)', 'num'], ['airline', 'Airline', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text']] },
+  hotels: { title: 'Hotels', one: 'Hotel', add: 'Add a hotel', fields: [['name', 'Hotel name', 'wide'], ['address', 'Address', 'wide'], ['inDate', 'Check in', 'date'], ['inTime', 'From', 'time'], ['outDate', 'Check out', 'date'], ['outTime', 'By', 'time'], ['board', 'Board', 'select', HOL_BOARDS], ['room', 'Room', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
+  cruises: { title: 'Cruise', one: 'Cruise', add: 'Add a cruise', fields: [['line', 'Cruise line', 'text'], ['ship', 'Ship', 'text'], ['cabin', 'Cabin', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']],
+    sub: { key: 'stops', title: 'Sailing dates and stops (first = embark, last = disembark)', add: 'Add a stop', fields: [['date', 'Date', 'date'], ['port', 'Port (or At sea)', 'text'], ['arrive', 'Arrives', 'time'], ['depart', 'Departs', 'time']] } },
+  parking: { title: 'Parking', one: 'Parking', add: 'Add parking', fields: [['company', 'Company', 'text'], ['airport', 'Airport or car park', 'text'], ['type', 'Type', 'select', HOL_PARK], ['inDate', 'Drop off', 'date'], ['inTime', 'At', 'time'], ['outDate', 'Pick up', 'date'], ['outTime', 'At', 'time'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
+  excursions: { title: 'Excursions', one: 'Excursion', add: 'Add an excursion', fields: [['date', 'Date', 'date'], ['time', 'Time', 'time'], ['title', 'What', 'wide'], ['location', 'Where (meeting point)', 'wide'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
+  payments: { title: 'Payments and balances', one: 'Payment', add: 'Add a payment', fields: [['what', 'What (deposit, balance…)', 'text'], ['company', 'Pay to', 'text'], ['amount', 'Amount (£)', 'money'], ['due', 'Due by', 'date'], ['paid', 'Paid', 'check']] }
+};
+const HOL_LISTS = Object.keys(HOL_SECT);
+const HOL_ISO = /^\d{4}-\d{2}-\d{2}$/;
+const holTrips = () => ((S.cal && S.cal.trips) || []).filter(t => t && t.id);
+const holId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const holCol = t => 'hc' + ((+t.colour || 0) % HOL_COLS.length);
+const holNum = v => { const n = parseFloat(String(v == null ? '' : v).replace(/[£,\s]/g, '')); return isFinite(n) ? n : null; };
+const holShort = s => String(s || '').trim();
+
+/* ---------- dates of a holiday ---------- */
+function holDates(t) { // every date the holiday touches (payments not included: they're before it)
+  const d = [t.start, t.end];
+  for (const f of t.flights || []) d.push(f.date, f.arrDate);
+  for (const h of t.hotels || []) d.push(h.inDate, h.outDate);
+  for (const c of t.cruises || []) for (const s of c.stops || []) d.push(s.date);
+  for (const p of t.parking || []) d.push(p.inDate, p.outDate);
+  for (const x of t.excursions || []) d.push(x.date);
+  return d.filter(x => HOL_ISO.test(x || '')).sort();
+}
+function holSpan(t) { const d = holDates(t); return d.length ? { start: t.start && HOL_ISO.test(t.start) ? t.start : d[0], end: t.end && HOL_ISO.test(t.end) ? t.end : d[d.length - 1] } : null; }
+const holNights = sp => Math.max(0, Math.round((parseISO(sp.end) - parseISO(sp.start)) / 864e5));
+const holName = t => holShort(t.name) || holShort(t.dest) || 'Holiday';
+const holSorted = () => holTrips().map(t => ({ t, sp: holSpan(t) })).filter(x => x.sp).sort((a, b) => a.sp.start.localeCompare(b.sp.start));
+const holFlightLine = f => [holShort(f.no), [holShort(f.from), holShort(f.to)].filter(Boolean).join(' → ')].filter(Boolean).join(' ');
+const stopLabel = (c, i) => { const n = (c.stops || []).length; return i === 0 && n > 1 ? 'Embark' : i === n - 1 && n > 1 ? 'Disembark' : ''; };
+
+// what happens on a day: [{t, time, text, kind}] for the calendar cells, the day list and the itinerary
+function holItemsOn(k, only) {
+  const out = [];
+  for (const t of only ? [only] : holTrips()) {
+    for (const f of t.flights || []) {
+      if (f.date === k) out.push({ t, time: f.dep || '', kind: 'flight', text: 'Flight ' + holFlightLine(f) + (f.arr ? ` · lands ${f.arr}${f.arrDate && f.arrDate !== f.date ? ' next day' : ''}` : '') });
+      if (f.arrDate && f.arrDate !== f.date && f.arrDate === k) out.push({ t, time: f.arr || '', kind: 'flight', text: 'Lands ' + holFlightLine(f) });
+      const ci = holCheckin(f); if (ci && ci.date === k) out.push({ t, time: ci.time, kind: 'checkin', text: `Check-in opens · ${holShort(f.no) || 'flight'}` });
+    }
+    for (const h of t.hotels || []) {
+      if (h.inDate === k) out.push({ t, time: h.inTime || '', kind: 'hotel', text: 'Check in · ' + (holShort(h.name) || 'Hotel') });
+      if (h.outDate === k) out.push({ t, time: h.outTime || '', kind: 'hotel', text: 'Check out · ' + (holShort(h.name) || 'Hotel') });
+    }
+    for (const c of t.cruises || []) (c.stops || []).forEach((s, i) => { if (s.date !== k) return;
+      const lab = stopLabel(c, i), port = holShort(s.port) || 'Port';
+      out.push({ t, time: (i === 0 ? s.depart : s.arrive) || s.depart || '', kind: 'cruise', text: (lab ? lab + ' · ' : /^at sea$/i.test(port) ? '' : 'Port · ') + port + (s.arrive && s.depart && i > 0 && i < c.stops.length - 1 ? ` (${s.arrive}–${s.depart})` : '') }); });
+    for (const p of t.parking || []) {
+      if (p.inDate === k) out.push({ t, time: p.inTime || '', kind: 'parking', text: 'Parking drop off · ' + (holShort(p.airport) || holShort(p.company) || 'car park') });
+      if (p.outDate === k) out.push({ t, time: p.outTime || '', kind: 'parking', text: 'Parking pick up · ' + (holShort(p.airport) || holShort(p.company) || 'car park') });
+    }
+    for (const x of t.excursions || []) if (x.date === k) out.push({ t, time: x.time || '', kind: 'excursion', text: (holShort(x.title) || 'Excursion') + (x.location ? ' · ' + holShort(x.location) : '') });
+    for (const p of t.payments || []) if (!p.paid && p.due === k) out.push({ t, time: '', kind: 'pay', text: `${holShort(p.what) || 'Payment'} due · ${holName(t)}` + (holNum(p.amount) != null ? ' · ' + money(holNum(p.amount)) : '') });
+  }
+  return out.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+}
+// when online check-in opens: the departure time less the hours set on the flight (24 if not set; 0 = no reminder)
+function holCheckin(f) {
+  if (!f || !HOL_ISO.test(f.date || '') || !/^\d\d:\d\d$/.test(f.dep || '')) return null;
+  const h = f.checkin === '' || f.checkin == null ? 24 : holNum(f.checkin); if (!h || h <= 0) return null;
+  const d = parseISO(f.date); d.setHours(+f.dep.slice(0, 2), +f.dep.slice(3), 0, 0); d.setTime(d.getTime() - h * 3.6e6);
+  return { date: isoOf(d), time: pad(d.getHours()) + ':' + pad(d.getMinutes()), at: d };
+}
+
+/* ---------- money ---------- */
+function holMoney(t) {
+  const priced = [...(t.bookings || []).map(b => b.price)].map(holNum).filter(n => n != null);
+  const parts = ['flights', 'hotels', 'cruises', 'parking', 'excursions'].flatMap(k => (t[k] || []).map(x => holNum(x.price))).filter(n => n != null);
+  const total = priced.length ? priced.reduce((a, b) => a + b, 0) : parts.reduce((a, b) => a + b, 0);
+  const pays = (t.payments || []).map(p => ({ p, n: holNum(p.amount) })).filter(x => x.n != null);
+  const owed = pays.filter(x => !x.p.paid).reduce((a, x) => a + x.n, 0), paid = pays.filter(x => x.p.paid).reduce((a, x) => a + x.n, 0);
+  return { total: priced.length || parts.length ? total : null, owed, paid, hasPays: pays.length > 0 };
+}
+
+/* ---------- passports: each traveller's expiry (Cover tab, Passports & licences) against the last day of the holiday ---------- */
+function holTravellers(t) {
+  const ids = idPeople(S.insurance || {}).filter(p => p.name && !/^Person \d$/.test(p.name));
+  const who = (t.who || []).length ? t.who : ids.map(p => p.name);
+  return who.map(n => ({ name: n, p: ids.find(p => p.name.toLowerCase() === String(n).toLowerCase()) || null }));
+}
+function holPassport(t, sp) {
+  sp = sp || holSpan(t); if (!sp) return [];
+  const six = parseISO(sp.end); six.setMonth(six.getMonth() + 6); const sixISO = isoOf(six), out = [];
+  for (const { name, p } of holTravellers(t)) {
+    const x = p && p.passport;
+    if (!x) { out.push({ level: 'none', name, pid: p ? p.id : name, text: `No passport date for ${name}. Add it on the Cover tab (Passports and licences) so it can be checked.` }); continue; }
+    if (x <= sp.end) out.push({ level: 'bad', name, pid: p.id, date: x, text: `${name}'s passport ${x < todayISO() ? 'has expired' : 'expires'} on ${fmtDate(x)}, ${x < sp.start ? 'before the holiday starts' : 'before the holiday ends'} (${fmtDate(sp.start)} to ${fmtDate(sp.end)}). Renew it before you travel.` });
+    else if (x < sixISO) out.push({ level: 'warn', name, pid: p.id, date: x, text: `${name}'s passport expires on ${fmtDate(x)}, less than 6 months after you come home on ${fmtDate(sp.end)}. Many countries won't let you in with under 6 months left (Europe asks for 3). Check the entry rules.` });
+  }
+  return out;
+}
+
+/* ---------- reminders for the bell, the Due bar and the phone alerts (due-list.json): plead is the phone's lead time ---------- */
+function holDue() {
+  const out = [], t0 = todayISO(), now = Date.now();
+  for (const { t, sp } of holSorted()) {
+    if (sp.end < t0) continue;
+    const nm = holName(t);
+    for (const a of holPassport(t, sp)) {
+      if (a.level === 'none') { out.push({ rid: `hol:np:${t.id}:${a.pid}`, label: `No passport date · ${a.name}`, detail: `Needed to check ${nm}`, date: sp.start, days: daysUntil(sp.start), lead: 1e5, kind: 'hol', tripId: t.id, tag: 'Check' }); continue; }
+      out.push({ rid: `hol:pp:${t.id}:${a.pid}:${a.level}`, label: a.level === 'bad' ? `${a.name}'s passport runs out before ${nm}` : `${a.name}'s passport: under 6 months left after ${nm}`,
+        detail: `Expires ${fmtDate(a.date)}`, date: sp.start, days: daysUntil(sp.start), lead: 1e5, plead: 400, kind: 'hol', tripId: t.id, tone: a.level === 'bad' ? 'bad' : 'warn' });
+    }
+  }
+  for (const t of holTrips()) {
+    const nm = holName(t);
+    for (const p of t.payments || []) if (!p.paid && HOL_ISO.test(p.due || '') && daysUntil(p.due) >= -60)
+      out.push({ rid: `hol:pay:${t.id}:${p.id}`, label: `${holShort(p.what) || 'Payment'} due · ${nm}`, detail: [holNum(p.amount) != null ? money(holNum(p.amount)) : '', holShort(p.company)].filter(Boolean).join(' · ') || 'Still to pay', date: p.due, days: daysUntil(p.due), lead: 30, plead: 14, kind: 'hol', tripId: t.id });
+    for (const f of t.flights || []) { const c = holCheckin(f); if (!c) continue;
+      const dep = parseISO(f.date); dep.setHours(+f.dep.slice(0, 2), +f.dep.slice(3)); if (dep.getTime() < now) continue;
+      out.push({ rid: `hol:ci:${t.id}:${f.id}`, label: `Check-in opens ${c.time} · ${holShort(f.no) || 'flight'}${f.to ? ' to ' + holShort(f.to) : ''}`, detail: `${nm} · flight ${fmtDate(f.date)} ${f.dep}`, date: c.date, days: daysUntil(c.date), lead: 2, plead: 1, kind: 'hol', tripId: t.id }); }
+  }
+  return out;
+}
+
+/* ---------- the calendar page: bars, chips, the Holidays panel ---------- */
+function holCell(k, gridStart) { // the coloured bars for holidays on day k
+  const d = parseISO(k), mon = d.getDay() === 1;
+  return holSorted().filter(({ sp }) => k >= sp.start && k <= sp.end).map(({ t, sp }) => {
+    const s = k === sp.start, e = k === sp.end, label = s || mon || k === gridStart;
+    return `<button type="button" class="hol-bar ${holCol(t)}${s ? ' s' : ''}${e ? ' e' : ''}" data-act="hol-open" data-id="${esc(t.id)}" title="${esc(holName(t))}: ${esc(fmtDate(sp.start))} to ${esc(fmtDate(sp.end))}">${label ? esc(holName(t)) : '&nbsp;'}</button>`;
+  }).join('');
+}
+const holChip = it => `<button type="button" class="cal-ev hol-ev ${holCol(it.t)}" data-act="hol-open" data-id="${esc(it.t.id)}" title="${esc((it.time ? it.time + ' ' : '') + it.text)}">${it.time ? `<span class="cal-t">${esc(it.time)}</span> ` : ''}${esc(it.text)}</button>`;
+const holUp = it => `<button type="button" class="cal-up hol-up ${holCol(it.t)}" data-act="hol-open" data-id="${esc(it.t.id)}"><i></i><span><b>${esc(it.text)}</b><small>${esc([it.time, holName(it.t)].filter(Boolean).join(' · '))}</small></span></button>`;
+function holAlertBanner() { // passport problems for coming holidays, at the top of the Calendar page
+  const t0 = todayISO(), rows = [];
+  for (const { t, sp } of holSorted()) if (sp.end >= t0) for (const a of holPassport(t, sp)) if (a.level !== 'none') rows.push({ t, a });
+  return rows.map(({ t, a }) => `<button type="button" class="banner hol-alert ${a.level}" data-act="hol-open" data-id="${esc(t.id)}" role="alert"><b>${a.level === 'bad' ? 'Passport alert' : 'Passport warning'} · ${esc(holName(t))}.</b> ${esc(a.text)}</button>`).join('');
+}
+function holPanel() {
+  const t0 = todayISO(), all = holSorted(), next = all.filter(x => x.sp.end >= t0), past = all.filter(x => x.sp.end < t0).reverse();
+  const card = ({ t, sp }) => {
+    const m = holMoney(t), pp = holPassport(t, sp), bad = pp.some(a => a.level === 'bad'), warn = pp.some(a => a.level === 'warn'), d = daysUntil(sp.start);
+    const nextPay = (t.payments || []).filter(p => !p.paid && p.due).sort((a, b) => a.due.localeCompare(b.due))[0];
+    return `<button type="button" class="hol-card ${holCol(t)}" data-act="hol-open" data-id="${esc(t.id)}"><i></i><span>
+      <b>${esc(holName(t))}</b><small>${esc(fmtDate(sp.start, { day: 'numeric', month: 'short' }))} – ${esc(fmtDate(sp.end))} · ${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}${d > 0 ? ` · in ${d} day${d === 1 ? '' : 's'}` : sp.end >= t0 ? ' · now' : ''}</small>
+      ${m.owed ? `<small class="hol-owe">${esc(money(m.owed))} still to pay${nextPay ? ' · next ' + esc(fmtDate(nextPay.due)) : ''}</small>` : m.hasPays ? '<small class="hol-paid">All paid</small>' : ''}
+      ${bad ? '<small class="hol-pp bad">Passport alert</small>' : warn ? '<small class="hol-pp warn">Passport warning</small>' : ''}</span></button>`;
+  };
+  return `<section class="panel"><div class="panel-h"><h3>Holidays</h3><button type="button" class="btn small" data-act="hol-new">+ Add holiday</button></div>
+    ${next.length ? `<div class="hol-cards">${next.map(card).join('')}</div>` : '<div class="empty">No holidays booked yet. Use <b>+ Add holiday</b> to add one, or to read it from a booking email or photo.</div>'}
+    ${past.length ? `<details class="hol-past"><summary>Past holidays (${past.length})</summary><div class="hol-cards">${past.map(card).join('')}</div></details>` : ''}</section>`;
+}
+
+/* ---------- a holiday's details (the side panel) ---------- */
+function holDetail(t) {
+  const sp = holSpan(t), m = holMoney(t), pp = sp ? holPassport(t, sp) : [];
+  let h = pp.map(a => `<div class="hol-alert-in ${a.level}" role="${a.level === 'bad' ? 'alert' : 'note'}"><b>${a.level === 'bad' ? 'Passport alert' : a.level === 'warn' ? 'Passport warning' : 'Passport'}</b>${esc(a.text)}</div>`).join('');
+  h += `<div class="hol-head ${holCol(t)}"><i></i><div><b>${esc(holName(t))}</b>${t.dest && t.dest !== t.name ? `<span>${esc(t.dest)}</span>` : ''}
+    <span>${sp ? `${esc(calFull(sp.start))} to ${esc(calFull(sp.end))} · ${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}` : 'No dates yet'}</span>
+    <span>${esc(holTravellers(t).map(x => x.name).join(', ') || 'Everyone')}</span></div></div>`;
+  if (m.total != null || m.hasPays) h += `<div class="hol-money"><div><span>Total</span><b>${m.total != null ? esc(money(m.total)) : '—'}</b></div><div><span>Paid</span><b>${esc(money(m.paid))}</b></div><div class="${m.owed ? 'owe' : ''}"><span>Still to pay</span><b>${esc(money(m.owed))}</b></div></div>`;
+  const pays = (t.payments || []).slice().sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+  if (pays.length) h += `<h4 class="hol-h">Payments</h4><div class="hol-pays">${pays.map(p => { const d = p.due ? daysUntil(p.due) : null, tone = p.paid ? 'good' : d != null && d < 0 ? 'bad' : d != null && d <= 14 ? 'warn' : '';
+    return `<div class="hol-pay ${tone}"><span><b>${esc(holShort(p.what) || 'Payment')}${holNum(p.amount) != null ? ' · ' + esc(money(holNum(p.amount))) : ''}</b><small>${esc([p.company, p.due ? (p.paid ? 'was due ' : 'due ') + fmtDate(p.due) + (!p.paid && d != null ? ` (${dueWhen(d)})` : '') : ''].filter(Boolean).join(' · '))}</small></span>
+      <button type="button" class="btn small${p.paid ? '' : ' primary'}" data-act="hol-paid" data-id="${esc(t.id)}" data-p="${esc(p.id)}">${p.paid ? 'Paid ✓' : 'Mark paid'}</button></div>`; }).join('')}</div>`;
+  if (sp) { // day by day
+    let days = '', k = sp.start, n = 0;
+    while (k <= sp.end && n++ < 120) { const it = holItemsOn(k, t).filter(x => x.kind !== 'pay');
+      days += `<div class="hol-day${it.length ? '' : ' free'}"><div class="hol-day-h">${esc(calDay(k))}</div><div>${it.length ? it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('') : '<span class="muted">Free day</span>'}</div></div>`;
+      k = addDays(k, 1); }
+    const before = [...new Set((t.flights || []).map(f => holCheckin(f)).filter(c => c && c.date < sp.start).map(c => c.date)), ...new Set((t.parking || []).filter(p => p.inDate && p.inDate < sp.start).map(p => p.inDate))];
+    for (const b of [...new Set(before)].sort()) { const it = holItemsOn(b, t).filter(x => x.kind !== 'pay'); if (it.length) days = `<div class="hol-day"><div class="hol-day-h">${esc(calDay(b))}</div><div>${it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('')}</div></div>` + days; }
+    h += `<h4 class="hol-h">Day by day</h4><div class="hol-days">${days}</div>`;
+  }
+  const row = (l, v) => v ? `<div class="hol-kv"><span>${esc(l)}</span><b>${esc(v)}</b></div>` : '';
+  const block = (title, list, fn) => list && list.length ? `<h4 class="hol-h">${title}</h4>${list.map(x => `<div class="hol-box">${fn(x)}</div>`).join('')}` : '';
+  h += block('Flights', t.flights, f => `<b>${esc(holFlightLine(f) || 'Flight')}</b>${row('Date', f.date ? calFull(f.date) : '')}${row('Departs', f.dep)}${row('Lands', [f.arr, f.arrDate && f.arrDate !== f.date ? calDay(f.arrDate) : ''].filter(Boolean).join(' '))}${row('Airline', f.airline)}${row('Check-in opens', (c => c ? `${calDay(c.date)} ${c.time}` : '')(holCheckin(f)))}${row('Booked with', f.company)}${row('Booking ref', f.ref)}`);
+  h += block('Hotels', t.hotels, x => `<b>${esc(x.name || 'Hotel')}</b>${x.address ? `<a class="hol-map" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([x.name, x.address].filter(Boolean).join(', '))}" target="_blank" rel="noopener">${esc(x.address)}</a>` : ''}${row('Check in', [x.inDate ? calFull(x.inDate) : '', x.inTime ? 'from ' + x.inTime : ''].filter(Boolean).join(' '))}${row('Check out', [x.outDate ? calFull(x.outDate) : '', x.outTime ? 'by ' + x.outTime : ''].filter(Boolean).join(' '))}${row('Board', x.board)}${row('Room', x.room)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
+  h += block('Cruise', t.cruises, c => `<b>${esc([c.line, c.ship].filter(Boolean).join(' · ') || 'Cruise')}</b>${row('Cabin', c.cabin)}${row('Booked with', c.company)}${row('Booking ref', c.ref)}${row('Price', holNum(c.price) != null ? money(holNum(c.price)) : '')}
+    ${(c.stops || []).length ? `<table class="hol-stops"><thead><tr><th>Date</th><th>Port</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${c.stops.map((s, i) => `<tr><td>${esc(s.date ? calDay(s.date) : '')}</td><td>${esc(s.port || '')}${stopLabel(c, i) ? ` <small class="muted">${stopLabel(c, i)}</small>` : ''}</td><td>${esc(s.arrive || '')}</td><td>${esc(s.depart || '')}</td></tr>`).join('')}</tbody></table>` : ''}`);
+  h += block('Parking', t.parking, p => `<b>${esc([p.company, p.airport].filter(Boolean).join(' · ') || 'Parking')}</b>${row('Type', p.type)}${row('Drop off', [p.inDate ? calFull(p.inDate) : '', p.inTime].filter(Boolean).join(' '))}${row('Pick up', [p.outDate ? calFull(p.outDate) : '', p.outTime].filter(Boolean).join(' '))}${row('Booking ref', p.ref)}${row('Price', holNum(p.price) != null ? money(holNum(p.price)) : '')}`);
+  h += block('Excursions', t.excursions, x => `<b>${esc(x.title || 'Excursion')}</b>${row('When', [x.date ? calFull(x.date) : '', x.time].filter(Boolean).join(' '))}${row('Where', x.location)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
+  h += block('Booked with', t.bookings, b => `<b>${esc(b.company || 'Company')}</b>${row('Covers', b.covers)}${row('Booking ref', b.ref)}${row('Price', holNum(b.price) != null ? money(holNum(b.price)) : '')}${row('Contact', b.contact)}`);
+  if (t.notes) h += `<h4 class="hol-h">Notes</h4><p class="hol-notes">${esc(t.notes)}</p>`;
+  h += `<div class="hol-acts"><button type="button" class="btn primary" data-act="hol-edit" data-id="${esc(t.id)}">Edit holiday</button><button type="button" class="btn ghost danger" data-act="hol-del" data-id="${esc(t.id)}">Delete</button></div>`;
+  return `<div class="hol-d">${h}</div>`;
+}
+function holDrawer() { // called by viewCalendar: the open holiday, if any
+  const k = pickOf('calendar'); if (!k || !k.startsWith('hol:')) return;
+  const list = holSorted(), t = holTrips().find(x => 'hol:' + x.id === k); if (!t) return;
+  const keys = list.map(x => 'hol:' + x.t.id); if (!keys.includes(k)) keys.push(k);
+  drawerSet({ page: 'calendar', k, keys, title: holName(t), body: holDetail(t) });
+}
+function holOpen(id) {
+  const t = holTrips().find(x => x.id === id); if (!t) return;
+  const sp = holSpan(t); closeSheets();
+  if (sp && route() !== 'calendar') { const d = parseISO(sp.start); CAL.view = [d.getFullYear(), d.getMonth()]; }
+  setPick('calendar', 'hol:' + id);
+  if (route() !== 'calendar') location.hash = '#calendar'; else render();
+}
+
+/* ---------- the form ---------- */
+function holBlank() { return { id: null, name: '', dest: '', colour: holNextColour(), who: [], start: '', end: '', notes: '', bookings: [], flights: [], hotels: [], cruises: [], parking: [], excursions: [], payments: [] }; }
+function holNextColour() { const used = holTrips().map(t => +t.colour || 0); for (let i = 0; i < HOL_COLS.length; i++) if (!used.includes(i)) return i; return holTrips().length % HOL_COLS.length; }
+function holCopy(t) { const f = JSON.parse(JSON.stringify(t)); for (const k of HOL_LISTS) f[k] = Array.isArray(f[k]) ? f[k] : []; f.who = Array.isArray(f.who) ? f.who : []; return f; }
+function holNewForm() { HOL.form = holBlank(); holPaintForm(true); openSheet('hol-sheet'); }
+function holEditForm(id) { const t = holTrips().find(x => x.id === id); if (!t) return; HOL.form = holCopy(t); holPaintForm(false); openSheet('hol-sheet'); }
+const HOL_CO = ['TUI', 'Jet2holidays', 'Jet2', 'easyJet holidays', 'easyJet', 'Ryanair', 'British Airways', 'British Airways Holidays', 'Virgin Atlantic', 'Virgin Holidays', 'loveholidays', 'On the Beach', 'lastminute.com', 'Expedia', 'Booking.com', 'Hotels.com', 'Airbnb', 'Trip.com', 'Kuoni', 'Hays Travel', 'Trailfinders', 'P&O Cruises', 'Royal Caribbean', 'MSC Cruises', 'Celebrity Cruises', 'Princess Cruises', 'Cunard', 'Norwegian Cruise Line', 'Virgin Voyages', 'Marella Cruises', 'Fred. Olsen', 'Holiday Extras', 'APH', 'Purple Parking', 'Airparks', 'Viator', 'GetYourGuide', 'Klook'];
+function holField(sec, i, j, [k, label, type, opts], row) {
+  const path = j == null ? `${sec}.${i}.${k}` : `${sec}.${i}.stops.${j}.${k}`, id = 'hf-' + path.replace(/\./g, '-'), v = row[k] == null ? '' : row[k];
+  if (type === 'check') return `<label class="check-row hol-chk"><input type="checkbox" id="${id}" data-f="${path}"${v ? ' checked' : ''}> ${esc(label)}</label>`;
+  if (type === 'select') return `<div class="field"><label for="${id}">${esc(label)}</label><select id="${id}" data-f="${path}">${[...new Set([...opts, v])].map(o => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(o || '—')}</option>`).join('')}</select></div>`;
+  const it = type === 'date' ? 'date' : type === 'time' ? 'time' : 'text', im = type === 'money' ? ' inputmode="decimal"' : type === 'num' ? ' inputmode="numeric"' : '';
+  const list = /company/.test(k) ? ' list="hol-cos"' : '';
+  return `<div class="field${type === 'wide' ? ' wide' : ''}"><label for="${id}">${esc(label)}</label><input id="${id}" type="${it}"${im}${list} data-f="${path}" value="${esc(v)}" maxlength="200"${k === 'checkin' ? ' placeholder="24"' : ''}></div>`;
+}
+function holSection(sec) {
+  const S_ = HOL_SECT[sec], rows = HOL.form[sec] || [];
+  const body = rows.map((r, i) => `<div class="hol-row"><div class="hol-row-h"><b>${esc(S_.one)} ${rows.length > 1 ? i + 1 : ''}</b><button type="button" class="btn ghost small" data-act="hol-rm" data-s="${sec}" data-i="${i}">Remove</button></div>
+    <div class="hol-grid">${S_.fields.map(f => holField(sec, i, null, f, r)).join('')}</div>
+    ${S_.sub ? `<div class="hol-sub"><div class="flab">${esc(S_.sub.title)}</div>${(r.stops || []).map((s, j) => `<div class="hol-stop">${S_.sub.fields.map(f => holField(sec, i, j, f, s)).join('')}<button type="button" class="icon-btn hol-x" data-act="hol-rm-stop" data-i="${i}" data-j="${j}" aria-label="Remove this stop" title="Remove">×</button></div>`).join('')}
+      <button type="button" class="btn small" data-act="hol-add-stop" data-i="${i}">+ ${esc(S_.sub.add)}</button></div>` : ''}</div>`).join('');
+  return `<details class="hol-sec" data-sec="${sec}"${rows.length ? ' open' : ''}><summary>${esc(S_.title)}${rows.length ? ` <span class="chip">${rows.length}</span>` : ''}</summary>${body}<button type="button" class="btn small" data-act="hol-add" data-s="${sec}">+ ${esc(S_.add)}</button></details>`;
+}
+function holPaintForm(isNew) {
+  const f = HOL.form, sh = $('#hol-form'), sc = sh ? sh.scrollTop : 0;
+  const open = new Set([...document.querySelectorAll('#hol-body details[open]')].map(d => d.dataset.sec));
+  $('#hol-title-h').textContent = f.id ? 'Edit holiday' : 'Add holiday';
+  const ppl = calPeople().length ? calPeople() : idPeople(S.insurance || {}).map(p => p.name).filter(n => !/^Person \d$/.test(n));
+  $('#hol-body').innerHTML = `
+    <details class="hol-sec hol-read" data-sec="read"${isNew || open.has('read') ? ' open' : ''}><summary>Fill in from a booking email or photo</summary>
+      <p class="note">Read on this device: nothing is sent anywhere. Check what it fills in below before saving.</p>
+      <div class="field"><label for="hol-paste">Paste the booking email's text</label><textarea id="hol-paste" rows="4" placeholder="Open the confirmation email, select all, copy, and paste it here"></textarea></div>
+      <div class="hol-read-acts"><button type="button" class="btn" data-act="hol-read-text">Read pasted text</button>
+        <label class="btn file-btn">Upload email, PDF or photo<input type="file" id="hol-file" accept=".eml,.txt,.htm,.html,.pdf,image/*,message/rfc822" multiple hidden></label></div>
+      <p class="note">On a phone: share the email as a PDF, or take a screenshot, then upload it here. Several files can go in at once.</p>
+      <div class="hol-claude"><b>More accurate: ask Claude</b><p class="note">Copy the request, paste it into the free Claude app with the email or screenshot, then paste Claude's reply below.</p>
+        <div class="hol-read-acts"><button type="button" class="btn" data-act="hol-copy-claude">Copy request for Claude</button></div>
+        <div class="field"><label for="hol-json">Claude's reply</label><textarea id="hol-json" rows="3" placeholder='Paste the reply that starts with {'></textarea></div>
+        <div class="hol-read-acts"><button type="button" class="btn" data-act="hol-read-json">Use Claude's reply</button></div></div>
+      <p class="hol-read-msg" id="hol-read-msg" role="status" hidden></p>
+    </details>
+    <div id="hol-alerts"></div>
+    <div class="hol-grid">
+      <div class="field"><label for="hf-name">Holiday name</label><input id="hf-name" data-f="name" maxlength="80" value="${esc(f.name)}" placeholder="e.g. Majorca 2027"></div>
+      <div class="field"><label for="hf-dest">Destination</label><input id="hf-dest" data-f="dest" maxlength="80" value="${esc(f.dest)}" placeholder="e.g. Alcudia, Majorca"></div>
+      <div class="field"><label for="hf-start">First day</label><input id="hf-start" type="date" data-f="start" value="${esc(f.start)}"></div>
+      <div class="field"><label for="hf-end">Last day</label><input id="hf-end" type="date" data-f="end" value="${esc(f.end)}"></div>
+    </div>
+    <p class="note hol-tip">Leave the days blank to use the flight, hotel and cruise dates.</p>
+    <div class="field"><span class="flab">Colour on the calendar</span><div class="hol-cols" role="radiogroup" aria-label="Colour">${HOL_COLS.map((c, i) => `<button type="button" class="hol-col hc${i}${(+f.colour || 0) === i ? ' on' : ''}" data-act="hol-col" data-c="${i}" role="radio" aria-checked="${(+f.colour || 0) === i}" aria-label="${c}" title="${c}"></button>`).join('')}</div></div>
+    <div class="field"><span class="flab">Who's going</span><div class="cal-who" role="group" aria-label="Who's going">${[...ppl, 'Everyone'].map(n => { const on = n === 'Everyone' ? !f.who.length : f.who.includes(n);
+      return `<button type="button" class="cal-tag ${on ? (n === 'Everyone' ? 'cp-all' : calColour([n])) + ' on' : ''}" data-act="hol-who" data-n="${esc(n)}" aria-pressed="${on}">${esc(n)}</button>`; }).join('')}</div></div>
+    ${HOL_LISTS.map(holSection).join('')}
+    <div class="field"><label for="hf-notes">Notes</label><textarea id="hf-notes" data-f="notes" rows="3" maxlength="2000" placeholder="e.g. transfer details, what to pack">${esc(f.notes)}</textarea></div>
+    <datalist id="hol-cos">${[...new Set([...holTrips().flatMap(t => HOL_LISTS.flatMap(k => (t[k] || []).map(x => x.company))), ...HOL_CO].filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
+  for (const d of document.querySelectorAll('#hol-body details.hol-sec')) if (open.has(d.dataset.sec)) d.open = true;
+  $('#hol-del').hidden = !f.id; $('#hol-del').dataset.id = f.id || ''; $('#hol-err').hidden = true;
+  if (sh) sh.scrollTop = sc;
+  holPaintAlerts();
+}
+function holPaintAlerts() { // the passport check, live as the dates change
+  const el = $('#hol-alerts'); if (!el || !HOL.form) return;
+  el.innerHTML = holPassport(HOL.form).map(a => `<div class="hol-alert-in ${a.level}" role="${a.level === 'bad' ? 'alert' : 'note'}"><b>${a.level === 'bad' ? 'Passport alert' : a.level === 'warn' ? 'Passport warning' : 'Passport'}</b>${esc(a.text)}</div>`).join('');
+}
+function holSet(path, v) {
+  const p = path.split('.'); let o = HOL.form;
+  for (let i = 0; i < p.length - 1; i++) { o = o[p[i]]; if (o == null) return; }
+  o[p[p.length - 1]] = v;
+}
+document.addEventListener('input', e => { const el = e.target; if (!el.dataset || !el.dataset.f || !el.closest('#hol-form') || !HOL.form) return; holSet(el.dataset.f, el.type === 'checkbox' ? el.checked : el.value); if (/date|start|end|inDate|outDate|arrDate|due/i.test(el.dataset.f)) holPaintAlerts(); });
+document.addEventListener('change', e => { const el = e.target; if (el.id === 'hol-file') { holReadFiles([...el.files]); el.value = ''; return; }
+  if (!el.dataset || !el.dataset.f || !el.closest('#hol-form') || !HOL.form) return; holSet(el.dataset.f, el.type === 'checkbox' ? el.checked : el.value); holPaintAlerts(); });
+
+/* ---------- tidy what was typed or read, before saving or merging ---------- */
+const holTime = v => { const m = /^(\d{1,2})[:.]?(\d{2})$/.exec(String(v || '').trim()); return m && +m[1] < 24 && +m[2] < 60 ? pad(+m[1]) + ':' + m[2] : ''; };
+function holClean(src) {
+  const s = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n || 200);
+  const d = v => HOL_ISO.test(String(v || '').slice(0, 10)) ? String(v).slice(0, 10) : '';
+  const m = v => { const n = holNum(v); return n == null || n < 0 || n > 1e6 ? '' : String(Math.round(n * 100) / 100); };
+  const conv = { date: d, time: holTime, money: m, num: v => { const n = holNum(v); return n == null ? '' : String(Math.max(0, Math.min(720, Math.round(n)))); }, check: v => v === true || v === 'true', select: v => s(v, 60), text: v => s(v), wide: v => s(v, 300) };
+  const row = (fields, r) => { const o = { id: s(r.id, 40) || holId('h') }; for (const [k, , type] of fields) o[k] = conv[type](r[k]); return o; };
+  const out = { name: s(src.name, 80), dest: s(src.dest, 80), start: d(src.start), end: d(src.end), notes: s(src.notes, 2000) };
+  for (const k of HOL_LISTS) { const S_ = HOL_SECT[k];
+    out[k] = (Array.isArray(src[k]) ? src[k] : []).filter(r => r && typeof r === 'object').slice(0, 40).map(r => { const o = row(S_.fields, r); if (S_.sub) o.stops = (Array.isArray(r.stops) ? r.stops : []).filter(x => x && typeof x === 'object').slice(0, 60).map(x => row(S_.sub.fields, x)); return o; }); }
+  return out;
+}
+// adds what was read to the form: blank fields are filled, rows that are already there (same flight, hotel…) are completed, not doubled
+const HOL_KEY = { bookings: r => (r.company + '|' + r.ref).toLowerCase(), flights: r => (r.no + '|' + r.date).replace(/\s/g, '').toLowerCase(), hotels: r => (r.name || '').toLowerCase().replace(/^the\s+|\W/g, ''), cruises: r => (r.ship || r.line || '').toLowerCase(),
+  parking: r => (r.inDate + '|' + (r.company || '')).toLowerCase(), excursions: r => (r.date + '|' + (r.title || '')).toLowerCase(), payments: r => (r.what + '|' + r.due + '|' + r.amount).toLowerCase() };
+function holMerge(src) {
+  const f = HOL.form, p = holClean(src), n = {};
+  for (const k of ['name', 'dest', 'start', 'end']) if (!f[k] && p[k]) f[k] = p[k];
+  if (p.notes) f.notes = f.notes ? f.notes + '\n' + p.notes : p.notes;
+  for (const k of HOL_LISTS) for (const r of p[k]) {
+    const key = HOL_KEY[k](r), same = key.replace(/\|/g, '') && f[k].find(x => HOL_KEY[k](x) === key);
+    if (same) { for (const [a, v] of Object.entries(r)) if (a !== 'id' && a !== 'stops' && v !== '' && v !== false && (same[a] === '' || same[a] == null)) same[a] = v;
+      if (r.stops && r.stops.length && !(same.stops || []).length) same.stops = r.stops; }
+    else { f[k].push(r); n[k] = (n[k] || 0) + 1; }
+  }
+  return n;
+}
+function holReadMsg(t, bad) { const el = $('#hol-read-msg'); if (!el) return; el.textContent = t; el.hidden = !t; el.className = 'hol-read-msg' + (bad ? ' bad' : ''); }
+function holFoundText(n) {
+  const names = { flights: ['flight', 'flights'], hotels: ['hotel', 'hotels'], cruises: ['cruise', 'cruises'], parking: ['parking booking', 'parking bookings'], excursions: ['excursion', 'excursions'], payments: ['payment', 'payments'], bookings: ['company', 'companies'] };
+  const l = Object.entries(n).filter(([, v]) => v).map(([k, v]) => `${v} ${names[k][v === 1 ? 0 : 1]}`);
+  return l.length ? `Added ${l.join(', ')}. Check them below and fill any gaps before saving.` : 'Nothing new found to add. Fill it in below, or try Claude for a better read.';
+}
+function holAfterRead(n) { holPaintForm(false); holReadMsg(holFoundText(n)); for (const k of Object.keys(n)) { const d = document.querySelector(`#hol-body details[data-sec="${k}"]`); if (d) d.open = true; } }
+let holReader = null;
+function holLoadReader() { // holiday-read.js: the reader, only fetched the first time it's needed
+  if (holReader) return holReader;
+  holReader = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'holiday-read.js?v=2026-12-20a'; s.onload = () => window.HolRead ? ok(window.HolRead) : no(new Error('reader')); s.onerror = () => { holReader = null; no(new Error('reader')); }; document.head.appendChild(s); });
+  return holReader;
+}
+async function holReadText(text) {
+  if (!text.trim()) return holReadMsg('Paste the email text first.', true);
+  try { const R = await holLoadReader(); holAfterRead(holMerge(R.parse(text))); } catch { holReadMsg("Couldn't load the reader. Check you're online and try again.", true); }
+}
+async function holReadFiles(files) {
+  if (!files.length || HOL.busy) return; HOL.busy = true;
+  try {
+    const R = await holLoadReader(); let text = '';
+    for (const [i, f] of files.entries()) {
+      holReadMsg(`Reading ${f.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ''}…`);
+      text += '\n' + await R.fileText(f, pct => holReadMsg(`Reading ${f.name}: ${pct}%…`));
+    }
+    if (!text.trim()) return holReadMsg("No words could be read from that. Try a clearer screenshot, or paste the email's text instead.", true);
+    holAfterRead(holMerge(R.parse(text)));
+  } catch (e) { holReadMsg(e && e.message === 'msg' ? "Outlook .msg files can't be read here. Forward the email to yourself and paste its text, or save it as a PDF." : "Couldn't read that file. Try a PDF or screenshot, or paste the email's text.", true); }
+  finally { HOL.busy = false; }
+}
+const HOL_PROMPT = `Please read the holiday booking I've attached (email, PDF or screenshot) and reply with only a JSON object, no other text, in exactly this shape. Leave out anything that isn't in the booking. Dates as YYYY-MM-DD, times as HH:MM (24-hour, local time), prices as plain numbers in pounds. Don't include passenger names, passport or card numbers, or anyone's home address.
+{"name":"short holiday name","dest":"destination",
+"bookings":[{"company":"","covers":"Package (flights and hotel) | Flights | Hotel | Cruise | Parking | Excursions | Car hire | Transfers | Travel insurance | Other","ref":"","price":0,"contact":"phone or website"}],
+"flights":[{"date":"","no":"","from":"airport","to":"airport","dep":"","arr":"","arrDate":"only if it lands on a later day","airline":"","company":"","ref":""}],
+"hotels":[{"name":"","address":"","inDate":"","inTime":"","outDate":"","outTime":"","board":"Room only | Self catering | Bed and breakfast | Half board | Full board | All inclusive","room":"","company":"","ref":"","price":0}],
+"cruises":[{"line":"","ship":"","cabin":"","company":"","ref":"","price":0,"stops":[{"date":"","port":"port, or At sea","arrive":"","depart":""}]}],
+"parking":[{"company":"","airport":"","type":"Meet and greet | Park and ride | On airport | Off airport | Valet","inDate":"","inTime":"","outDate":"","outTime":"","ref":"","price":0}],
+"excursions":[{"date":"","time":"","title":"","location":"meeting point","company":"","ref":"","price":0}],
+"payments":[{"what":"Deposit, Balance, Instalment…","company":"","amount":0,"due":"","paid":true}]}`;
+function holReadJson(text) {
+  const a = text.indexOf('{'), b = text.lastIndexOf('}');
+  if (a < 0 || b < a) return holReadMsg("That doesn't look like Claude's reply: it should start with {. Copy the whole reply and paste it again.", true);
+  let j; try { j = JSON.parse(text.slice(a, b + 1)); } catch { return holReadMsg("Claude's reply couldn't be read. Ask Claude to send it again as JSON only, and paste it here.", true); }
+  if (!j || typeof j !== 'object') return holReadMsg("Claude's reply couldn't be read.", true);
+  holAfterRead(holMerge(j)); $('#hol-json').value = '';
+}
+
+/* ---------- saving ---------- */
+async function holSaveForm() {
+  if (HOL.saving) return; const err = $('#hol-err');
+  const f = HOL.form, c = holClean(f);
+  const t = Object.assign(c, { id: f.id || holId('hol'), colour: +f.colour || 0, who: (f.who || []).slice(0, 10) });
+  if (!t.name) t.name = t.dest || (t.flights[0] && t.flights[0].to) || (t.hotels[0] && t.hotels[0].name) || 'Holiday';
+  const sp = holSpan(t);
+  if (!sp) { err.textContent = 'Add the first day, or a flight, hotel or cruise date, so it can go on the calendar.'; err.hidden = false; return; }
+  if (sp.end < sp.start) { err.textContent = 'The last day is before the first day.'; err.hidden = false; return; }
+  HOL.saving = true; const btn = $('#hol-save'); btn.disabled = true;
+  const before = S.cal;
+  try {
+    S.cal = Object.assign({}, S.cal, { trips: [...holTrips().filter(x => x.id !== t.id), t] });
+    const d = parseISO(sp.start); CAL.view = [d.getFullYear(), d.getMonth()];
+    await saveFin(); closeSheets(); HOL.form = null;
+    const bad = holPassport(t, sp).filter(a => a.level === 'bad');
+    setPick('calendar', 'hol:' + t.id); if (route() !== 'calendar') location.hash = '#calendar'; else render();
+    if (bad.length) toast(`Passport alert: ${bad.map(a => a.name).join(' and ')}'s passport runs out before ${t.name} ends.`, true); else toast(`Saved ${t.name}.`);
+  } catch { S.cal = before; render(); err.textContent = "Couldn't save it to OneDrive. Check you're online and try again."; err.hidden = false; }
+  finally { HOL.saving = false; btn.disabled = false; }
+}
+async function holTogglePaid(id, pid) {
+  const t = holTrips().find(x => x.id === id); if (!t) return; const p = (t.payments || []).find(x => x.id === pid); if (!p) return;
+  const nt = holCopy(t); nt.payments.find(x => x.id === pid).paid = !p.paid;
+  S.cal = Object.assign({}, S.cal, { trips: holTrips().map(x => x.id === id ? nt : x) }); render();
+  try { await saveFin(); toast(!p.paid ? `${holShort(p.what) || 'Payment'} marked as paid.` : `${holShort(p.what) || 'Payment'} marked as not paid.`); } catch {}
+}
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act^="hol-"]'); if (!el) return;
+  const a = el.dataset.act, f = HOL.form;
+  if (a === 'hol-new') { e.preventDefault(); holNewForm(); }
+  else if (a === 'hol-open') { e.preventDefault(); e.stopPropagation(); holOpen(el.dataset.id); }
+  else if (a === 'hol-edit') holEditForm(el.dataset.id);
+  else if (a === 'hol-paid') holTogglePaid(el.dataset.id, el.dataset.p);
+  else if (a === 'hol-del') { const t = holTrips().find(x => x.id === el.dataset.id); if (!t) return;
+    askConfirm(`Delete ${holName(t)}?`, 'This deletes the holiday and everything in it (flights, hotels, payments) from the family calendar.', 'Delete', async () => {
+      S.cal = Object.assign({}, S.cal, { trips: holTrips().filter(x => x.id !== t.id) }); setPick('calendar', null); render();
+      try { await saveFin(); toast(`Deleted ${holName(t)}.`); } catch {} }); }
+  else if (!f) return;
+  else if (a === 'hol-col') { f.colour = +el.dataset.c; document.querySelectorAll('.hol-col').forEach(b => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); }
+  else if (a === 'hol-who') { const n = el.dataset.n; f.who = n === 'Everyone' ? [] : f.who.includes(n) ? f.who.filter(x => x !== n) : [...f.who, n]; holPaintForm(false); }
+  else if (a === 'hol-add') { const s = el.dataset.s, r = { id: holId('h') }; if (s === 'cruises') r.stops = []; if (s === 'flights') r.checkin = '24'; f[s].push(r); holPaintForm(false); const d = document.querySelector(`#hol-body details[data-sec="${s}"]`); if (d) { d.open = true; const rows = d.querySelectorAll('.hol-row'); const last = rows[rows.length - 1]; if (last) { const i = last.querySelector('input,select'); if (i) i.focus(); } } }
+  else if (a === 'hol-rm') { f[el.dataset.s].splice(+el.dataset.i, 1); holPaintForm(false); }
+  else if (a === 'hol-add-stop') { const c = f.cruises[+el.dataset.i]; (c.stops = c.stops || []).push({ id: holId('s') }); holPaintForm(false); }
+  else if (a === 'hol-rm-stop') { f.cruises[+el.dataset.i].stops.splice(+el.dataset.j, 1); holPaintForm(false); }
+  else if (a === 'hol-read-text') holReadText($('#hol-paste').value);
+  else if (a === 'hol-read-json') holReadJson($('#hol-json').value);
+  else if (a === 'hol-copy-claude') { (navigator.clipboard ? navigator.clipboard.writeText(HOL_PROMPT) : Promise.reject()).then(() => holReadMsg('Copied. Paste it into Claude with the email or screenshot, then paste the reply below.'), () => { $('#hol-json').value = HOL_PROMPT; holReadMsg('Copy the request from the box below (it could not be copied automatically), then clear the box for the reply.'); }); }
+});
+document.addEventListener('submit', e => { if (e.target.id === 'hol-form') { e.preventDefault(); holSaveForm(); } });
 
 const ROUTES = { overview: viewOverview, calendar: viewCalendar, property: viewProperty, solar: viewSolar, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage, savings: viewSavings, documents: viewDocs }; // Budget merged into Overview; Transactions tab removed; Calendar added (12/2026)
 const route = () => { const r = location.hash.replace('#', ''); return ROUTES[r] ? r : 'overview'; };
@@ -3656,7 +4074,7 @@ function paintPop() {
   if (railPop === 'bell') {
     p.setAttribute('aria-label', 'Coming up'); markDueSeen();
     p.innerHTML = `<div class="pop-h">Coming up</div>` + (dueList.length
-      ? `<div class="pop-list">${dueList.map(r => `<div class="pop-row ${r.tag ? '' : dueTone(r.days)}"><button class="due-pill" ${dueAction(r)}><span>${esc(r.label)}<small>${esc(fmtDate(r.date))}</small></span><b>${esc(r.tag || dueWhen(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></div>`).join('')}</div>`
+      ? `<div class="pop-list">${dueList.map(r => `<div class="pop-row ${r.tone || (r.tag ? '' : dueTone(r.days))}"><button class="due-pill" ${dueAction(r)}><span>${esc(r.label)}<small>${esc(fmtDate(r.date))}</small></span><b>${esc(r.tag || dueWhen(r.days))}</b></button><button class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button></div>`).join('')}</div>`
       : '<div class="empty">Nothing coming up.</div>');
   } else {
     const who = G.account ? (G.account.name || G.account.username || '') : '';
