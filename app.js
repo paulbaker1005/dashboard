@@ -4156,8 +4156,14 @@ document.addEventListener('click', async e => {
   } else if (act === 'setup-link') {
     const link = $('#setup-link').value; if (!/^https:\/\//.test(link.trim())) { setupMsg('Paste the full sharing link, starting https://', true); return; }
     el.disabled = true; setupMsg('Opening the shared file…');
-    try { await openSharedLink(link); await loadRemote(); }
-    catch (e) { el.disabled = false; setupMsg(e.code === 'nofile' ? 'That shared folder has no finances-data.json in it.' : 'Couldn\'t open that link. Check it was shared with this Microsoft account, with edit access.', true); }
+    let stage = 'link';
+    try { await openSharedLink(link); stage = 'load'; await loadRemote(); }
+    catch (e) { el.disabled = false;
+      const st = (e && (e.status || e.code)) || (e && e.message) || 'unknown';
+      const who = G.account ? G.account.username : 'this account';
+      setupMsg(e && e.code === 'nofile' ? 'That shared folder has no finances-data.json in it.'
+        : stage === 'load' ? `Found the shared file but couldn't load it (error ${st}). Signed in as ${who}.`
+        : `Couldn't open that link (error ${st}). Signed in as ${who}. ` + (e && e.status === 403 ? 'Microsoft says this account has no access: open the link once in Safari while signed in as this account, then try again.' : e && e.status === 404 ? 'Microsoft can\'t find that link: check it was copied in full.' : 'Check it was shared with this account.'), true); }
   } else if (act === 'retry') {
     location.reload();
   } else if (act === 'backup') {
