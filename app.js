@@ -2852,6 +2852,24 @@ const CAL_TPL = [
   ['Trip or day out', { allDay: true, rem: '10080', morn: true }]
 ];
 const CAL = { view: null, form: null, saving: false };
+// England & Wales bank holidays (gov.uk, as of 12/2026); refreshed from gov.uk once a day, so new or moved ones appear by themselves
+const CAL_BH_KEY = 'household-finances-bankhols';
+let CAL_BH = {"2025-01-01": "New Year's Day", "2025-04-18": "Good Friday", "2025-04-21": "Easter Monday", "2025-05-05": "Early May bank holiday", "2025-05-26": "Spring bank holiday", "2025-08-25": "Summer bank holiday", "2025-12-25": "Christmas Day", "2025-12-26": "Boxing Day", "2026-01-01": "New Year's Day", "2026-04-03": "Good Friday", "2026-04-06": "Easter Monday", "2026-05-04": "Early May bank holiday", "2026-05-25": "Spring bank holiday", "2026-08-31": "Summer bank holiday", "2026-12-25": "Christmas Day", "2026-12-28": "Boxing Day", "2027-01-01": "New Year's Day", "2027-03-26": "Good Friday", "2027-03-29": "Easter Monday", "2027-05-03": "Early May bank holiday", "2027-05-31": "Spring bank holiday", "2027-08-30": "Summer bank holiday", "2027-12-27": "Christmas Day", "2027-12-28": "Boxing Day", "2028-01-03": "New Year's Day", "2028-04-14": "Good Friday", "2028-04-17": "Easter Monday", "2028-05-01": "Early May bank holiday", "2028-05-29": "Spring bank holiday", "2028-08-28": "Summer bank holiday", "2028-12-25": "Christmas Day", "2028-12-26": "Boxing Day", "2029-01-01": "New Year's Day", "2029-03-30": "Good Friday", "2029-04-02": "Easter Monday", "2029-05-07": "Early May bank holiday", "2029-05-28": "Spring bank holiday", "2029-08-27": "Summer bank holiday", "2029-12-25": "Christmas Day", "2029-12-26": "Boxing Day"};
+try { const c = JSON.parse(localStorage.getItem(CAL_BH_KEY) || 'null'); if (c && c.days) CAL_BH = Object.assign({}, CAL_BH, c.days); } catch {}
+const calBH = key => CAL_BH[key] || '';
+const calOff = key => { const w = parseISO(key).getDay(); return w === 0 || w === 6 || !!calBH(key); };
+(async () => {
+  try {
+    const c = JSON.parse(localStorage.getItem(CAL_BH_KEY) || 'null');
+    if (c && Date.now() - c.at < 864e5) return;
+    const r = await fetch('https://www.gov.uk/bank-holidays.json', { cache: 'no-store' }); if (!r.ok) return;
+    const ev = (((await r.json())['england-and-wales'] || {}).events || []);
+    const days = Object.fromEntries(ev.filter(e => /^\d{4}-\d{2}-\d{2}$/.test(e.date)).map(e => [e.date, String(e.title || 'Bank holiday').replace(/\u2019/g, "'")]));
+    if (!Object.keys(days).length) return;
+    CAL_BH = Object.assign({}, CAL_BH, days); localStorage.setItem(CAL_BH_KEY, JSON.stringify({ at: Date.now(), days }));
+    if (route() === 'calendar' || route() === 'overview') render();
+  } catch {}
+})();
 const calPeople = () => ((S.layout && S.layout.calPeople) || []).filter(Boolean);
 const calList = () => ((S.cal && S.cal.events) || []).filter(e => e && e.id && e.date);
 const calWk = d => d.toLocaleDateString('en-GB', { weekday: 'short' });
@@ -2939,8 +2957,8 @@ function calEvBtn(e) {
 function calUpcoming(days, compact) {
   const t = todayISO(); let h = '';
   for (let i = 0; i < days; i++) {
-    const k = addDays(t, i), ev = calOn(k); if (!ev.length) continue;
-    h += `<div class="cal-up-d"><div class="cal-up-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : esc(calDay(k))}</div>${ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}">
+    const k = addDays(t, i), ev = calOn(k), bh = calBH(k); if (!ev.length && !bh) continue;
+    h += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}">
       <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}</div>`;
   }
   return h || `<div class="empty">Nothing in the next ${days} days.</div>`;
@@ -2951,11 +2969,12 @@ function viewCalendar() {
   let cells = '';
   for (let i = 0; i < g.n; i++) {
     const k = addDays(g.start, i), d = parseISO(k), ev = calOn(k), out = d.getMonth() !== m;
-    cells += `<div class="cal-cell${out ? ' out' : ''}${k === t ? ' today' : ''}${ev.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-new" data-d="${k}" aria-label="Add an event on ${esc(calFull(k))}">${d.getDate()}</button>
-      ${ev.slice(0, 3).map(calEvBtn).join('')}${ev.length > 3 ? `<span class="cal-more">+${ev.length - 3} more</span>` : ''}</div>`;
+    const bh = calBH(k);
+    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${ev.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-new" data-d="${k}" aria-label="Add an event on ${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
+      ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${ev.slice(0, 3).map(calEvBtn).join('')}${ev.length > 3 ? `<span class="cal-more">+${ev.length - 3} more</span>` : ''}</div>`;
   }
   let agenda = ''; // phones: the month as a list, as the grid is too small to read there
-  for (let i = 0; i < g.n; i++) { const k = addDays(g.start, i); if (parseISO(k).getMonth() !== m) continue; const ev = calOn(k); if (ev.length) agenda += `<div class="cal-up-d"><div class="cal-up-h${k === t ? ' now' : ''}">${esc(calDay(k))}</div>${ev.map(calEvBtn).join('')}</div>`; }
+  for (let i = 0; i < g.n; i++) { const k = addDays(g.start, i); if (parseISO(k).getMonth() !== m) continue; const ev = calOn(k), bh = calBH(k); if (ev.length || bh) agenda += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h${k === t ? ' now' : ''}">${esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(calEvBtn).join('')}</div>`; }
   const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   const qa = `<form class="cal-qa" id="cal-qa-form" autocomplete="off">
       <label for="cal-qa">Quick add <span class="muted">– type it how you'd say it</span></label>
@@ -2967,7 +2986,7 @@ function viewCalendar() {
       <section class="panel cal-month" aria-label="${esc(month)}">
         <div class="cal-bar"><button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">${DR_PREV}</button><b>${esc(month)}</b><button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">${DR_NEXT}</button>
           <button type="button" class="btn small" data-act="cal-today">Today</button><button type="button" class="btn primary small cal-new" data-act="cal-new">+ Add event</button></div>
-        <div class="cal-grid" role="presentation">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => `<div class="cal-wd">${w}</div>`).join('')}${cells}</div>
+        <div class="cal-grid" role="presentation">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w, i) => `<div class="cal-wd${i > 4 ? ' off' : ''}">${w}</div>`).join('')}${cells}</div>
         <div class="cal-agenda">${agenda || '<div class="empty">Nothing this month.</div>'}</div>
       </section>
       <aside class="cal-side">
