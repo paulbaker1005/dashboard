@@ -741,6 +741,9 @@ body.is-dragging,body.is-dragging *{user-select:none;cursor:grabbing!important}
 .cal-up{display:flex;gap:10px;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font:inherit;cursor:pointer}
 .cal-up i{flex:0 0 4px;border-radius:4px;background:var(--cp-dot)}.cal-up span{display:flex;flex-direction:column;gap:1px;min-width:0}
 .cal-up small{font-size:12px;color:var(--muted)}.cal-al{display:inline-flex;gap:4px;align-items:center}
+.cal-alerts{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.cal-alert{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--line);border-left:4px solid var(--cp-dot);border-radius:10px;background:var(--cp-bg);color:var(--fg);font:inherit;cursor:pointer}
+.cal-alert.now{border-color:var(--amber);border-left-color:var(--amber)}.cal-alert small{flex-basis:100%;font-size:12px;color:var(--muted)}
 .cal-help ol{margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:13px}
 .cal-setup{margin:0 0 14px;font-size:13px}.cal-setup summary{cursor:pointer;font-weight:600;margin-bottom:8px}
 .cal-legend,.cal-who{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -1258,7 +1261,7 @@ body::before{background:var(--bg)}
     </div>
     <div class="row2">
       <div class="field"><label for="cal-rep">Repeats</label><select id="cal-rep"></select></div>
-      <div class="field"><label for="cal-rem">Outlook reminder</label><select id="cal-rem"></select></div>
+      <div class="field"><label for="cal-rem">Alert</label><select id="cal-rem"></select></div>
     </div>
     <label class="check-row"><input type="checkbox" id="cal-morn"> Morning alert at 07:00 on the day</label>
     <div class="field"><label for="cal-where">Where</label><input id="cal-where" maxlength="120" placeholder="Optional"></div>
@@ -1267,6 +1270,7 @@ body::before{background:var(--bg)}
     <p class="cal-err" id="cal-err" role="alert" hidden></p>
     <div class="sheet-actions">
       <button type="button" class="btn ghost danger" id="cal-del" data-act="cal-del" style="margin-right:auto">Delete</button>
+      <button type="button" class="btn" data-act="cal-ics">Add to iPhone calendar</button>
       <button type="button" class="btn" data-act="close-sheet">Cancel</button>
       <button type="submit" class="btn primary" id="cal-save">Save</button>
     </div>
@@ -1300,6 +1304,6 @@ body::before{background:var(--bg)}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-20c"></script>
+<script src="app.js?v=2026-12-20d"></script>
 </body>
 </html>
