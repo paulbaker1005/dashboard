@@ -2890,24 +2890,6 @@ function calOn(key) { // events on a day, all-day ones first
     .sort((a, b) => (a.allDay ? '' : a.time || '').localeCompare(b.allDay ? '' : b.time || '') || a.title.localeCompare(b.title));
 }
 function calAlerts(e) { const l = []; if (e.rem) l.push(calRemText(e.rem).toLowerCase()); if (e.morn) l.push('morning of'); return l.length ? l.join(' · ') : 'No alert'; }
-// the dashboard's own alerts: what's on today (morning alert) and what's coming up (each event's alert has started)
-function calDueAlerts() {
-  const t = todayISO(), out = [];
-  for (let i = 0; i <= 7; i++) {
-    const k = addDays(t, i);
-    for (const e of calOn(k)) {
-      if (i === 0) { if (e.morn || e.rem) out.push({ e, k, when: 'Today' }); continue; }
-      const lead = e.rem === '10080' ? 7 : e.rem === '1440' || e.rem === 'eve' ? 1 : 0;
-      if (lead && i <= lead) out.push({ e, k, when: i === 1 ? 'Tomorrow' : `In ${i} days` });
-    }
-  }
-  return out;
-}
-function calAlertBox() {
-  const l = calDueAlerts(); if (!l.length) return '';
-  return `<div class="cal-alerts" role="status">${l.map(({ e, k, when }) => `<button type="button" class="cal-alert ${calColour(e.who)}${when === 'Today' ? ' now' : ''}" data-act="cal-open" data-id="${esc(e.id)}">${CAL_BELL}<b>${esc(when)}:</b> ${esc(e.title)}<small>${esc(calDay(k))}${e.allDay ? '' : ' ' + esc(e.time)} · ${esc(e.who.join(', ') || 'Everyone')}</small></button>`).join('')}</div>`;
-}
-
 /* ---------- the page ---------- */
 function calEvBtn(e) {
   return `<button type="button" class="cal-ev ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}" title="${esc((e.allDay ? '' : e.time + ' ') + e.title)}">${e.allDay ? '' : `<span class="cal-t">${esc(e.time)}</span> `}${esc(e.title)}</button>`;
@@ -2931,34 +2913,27 @@ function viewCalendar() {
     cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${ev.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${ev.length ? (ev.length === 1 ? 'Open ' + esc(ev[0].title) + ' on ' : 'Open the ' + ev.length + ' events on ') : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
       ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${ev.slice(0, 3).map(calEvBtn).join('')}${ev.length > 3 ? `<span class="cal-more">+${ev.length - 3} more</span>` : ''}</div>`;
   }
-  let agenda = ''; // phones: the month as a list, as the grid is too small to read there
-  for (let i = 0; i < g.n; i++) { const k = addDays(g.start, i); if (parseISO(k).getMonth() !== m) continue; const ev = calOn(k), bh = calBH(k); if (ev.length || bh) agenda += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h${k === t ? ' now' : ''}">${esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(calEvBtn).join('')}</div>`; }
   const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
-  return `<div class="cal-top"><h2>Family calendar</h2></div>${calAlertBox()}
+  return `<div class="cal-top"><h2>Family calendar</h2></div>
     <div class="cal-wrap">
       <section class="panel cal-month" aria-label="${esc(month)}">
         <div class="cal-bar"><button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">${DR_PREV}</button><b>${esc(month)}</b><button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">${DR_NEXT}</button>
           <button type="button" class="btn small" data-act="cal-today">Today</button><button type="button" class="btn primary small cal-new" data-act="cal-new">+ Add event</button></div>
         <div class="cal-grid" role="presentation">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w, i) => `<div class="cal-wd${i > 4 ? ' off' : ''}">${w}</div>`).join('')}${cells}</div>
-        <div class="cal-agenda">${agenda || '<div class="empty">Nothing this month.</div>'}</div>
       </section>
-      <aside class="cal-side">
-        <section class="panel"><div class="panel-h"><h3>Next 7 days</h3></div>${calUpcoming(7)}</section>
-      </aside>
     </div>`;
 }
 function calSettingsHtml() { // in Settings (the cog): how the alerts work, and the family's names
   const p = calPeople();
   return `<div class="pop-sec">Family calendar</div>
     <div class="pop-cal"><ol class="pop-cal-how"><li>Events are saved in the dashboard's own data file in OneDrive.</li>
-      <li>Alerts show at the top of <b>Overview</b> and <b>Calendar</b>, from <b>1 week before</b> and on <b>the day</b>.</li>
-      <li>Alerts only show in the dashboard. Nothing is sent to phones, and no push or email.</li></ol>
+      <li>The next 7 days show on <b>Overview</b>. Nothing is sent to phones, and no push or email.</li></ol>
     <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
       <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Paul, Siobhan"><button type="submit" class="btn small">Save</button></div>
       ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form></div>`;
 }
-function ovCalPanel() { // the Overview's Next 7 days box, with today's and coming-up alerts on top
-  return `<section class="panel" aria-labelledby="ovcal-h"><div class="panel-h"><h3 id="ovcal-h">Next 7 days</h3><a class="right" href="#calendar">Open calendar</a></div>${calAlertBox()}${calUpcoming(7, true)}</section>`;
+function ovCalPanel() { // the Overview's Next 7 days box
+  return `<section class="panel" aria-labelledby="ovcal-h"><div class="panel-h"><h3 id="ovcal-h">Next 7 days</h3><a class="right" href="#calendar">Open calendar</a></div>${calUpcoming(7, true)}</section>`;
 }
 
 /* ---------- the event sheet ---------- */
