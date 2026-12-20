@@ -626,7 +626,7 @@ function viewOverview() {
     </div></section>`;
 
 
-  const PANELS = { budget: led, split: splitHtml };
+  const PANELS = { budget: led, split: splitHtml, cal: ovCalPanel() };
   const withHandle = html => html.replace('<div class="panel-h">', `<div class="panel-h"><button class="dh" data-drag="ov" aria-label="Move this box: drag, or use the arrow keys" title="Drag to move this box">${GRIP}</button>`);
   h += `<div class="ov-stack" data-sort-list="ov" data-col="order">${ovLayout().filter(id => PANELS[id]).map(id => `<div class="ov-item" data-sort-item="${id}">${withHandle(PANELS[id])}</div>`).join('')}</div>`;
   return h;
@@ -841,7 +841,7 @@ function viewInsurance() {
 }
 const GRIP = '<svg width="12" height="16" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="3" r="1.6"/><circle cx="10" cy="3" r="1.6"/><circle cx="4" cy="9" r="1.6"/><circle cx="10" cy="9" r="1.6"/><circle cx="4" cy="15" r="1.6"/><circle cx="10" cy="15" r="1.6"/></svg>';
 function ovLayout() { // Overview boxes, top to bottom; drag the handles to reorder
-  const ids = ['split', 'budget'];
+  const ids = ['split', 'budget', 'cal'];
   const l = (S.layout && S.layout.overview) || {};
   const order = (Array.isArray(l.order) ? l.order : []).filter(id => ids.includes(id));
   for (const id of ids) if (!order.includes(id)) order.push(id);
@@ -1535,14 +1535,30 @@ function viewMortgage() {
 }
 
 /* ---------- section tabs: drag to reorder (press and hold on a phone); the order is saved with your data ---------- */
-const NAV_DEFAULT = [...document.querySelectorAll('#tabs a')].map(a => a.getAttribute('href').slice(1)); // as written in the page
-function navOrder() {
-  const all = NAV_DEFAULT.filter(r => ROUTES[r]), saved = ((S.layout && S.layout.nav) || []).filter(r => all.includes(r));
-  return [...saved, ...all.filter(r => !saved.includes(r))];
+/* the menu has 5 tabs; Money and Home each hold several pages, picked with the sub-tabs at the top of the page */
+const NAV_GROUPS = {
+  overview: { name: 'Overview', subs: [['overview', 'Overview']] },
+  calendar: { name: 'Calendar', subs: [['calendar', 'Calendar']] },
+  money: { name: 'Money', subs: [['savings', 'Savings'], ['mortgage', 'Mortgage'], ['pensions', 'Pension']] },
+  house: { name: 'Home', subs: [['property', 'House'], ['home', 'Contents'], ['solar', 'Energy']] },
+  cover: { name: 'Cover', subs: [['insurance', 'Cover']] }
+};
+const GROUP_OF = {}; for (const g in NAV_GROUPS) for (const [r] of NAV_GROUPS[g].subs) GROUP_OF[r] = g;
+const SUB_KEY = 'household-finances-subtab'; // the last page used in each group, kept on this device
+const lastSub = g => { let m = {}; try { m = JSON.parse(localStorage.getItem(SUB_KEY) || '{}') || {}; } catch {} const r = m[g]; return NAV_GROUPS[g].subs.some(x => x[0] === r) ? r : NAV_GROUPS[g].subs[0][0]; };
+const setLastSub = r => { const g = GROUP_OF[r]; if (!g || NAV_GROUPS[g].subs.length < 2) return; try { const m = JSON.parse(localStorage.getItem(SUB_KEY) || '{}') || {}; m[g] = r; localStorage.setItem(SUB_KEY, JSON.stringify(m)); } catch {} };
+function subTabs(r) { // the sub-tab row at the top of a grouped page
+  const g = NAV_GROUPS[GROUP_OF[r]]; if (!g || g.subs.length < 2) return '';
+  return `<nav class="sav-filter subtabs" aria-label="${esc(g.name)} pages">${g.subs.map(([k, l]) => `<a class="sf${k === r ? ' on' : ''}" href="#${k}"${k === r ? ' aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>`;
+}
+const NAV_DEFAULT = [...document.querySelectorAll('#tabs a')].map(a => a.dataset.r); // as written in the page
+function navOrder() { // a tab order saved before the tabs were grouped still counts: each old tab stands for its group
+  const saved = [...new Set(((S.layout && S.layout.nav) || []).map(r => NAV_GROUPS[r] ? r : GROUP_OF[r]).filter(Boolean))];
+  return [...saved, ...NAV_DEFAULT.filter(r => !saved.includes(r))];
 }
 function applyNav() {
   const o = navOrder();
-  for (const id of ['tabs', 'bottomnav']) { const nav = $('#' + id); if (nav) o.forEach(r => { const a = nav.querySelector(`a[href="#${r}"]`); if (a) nav.insertBefore(a, nav.querySelector('.rail-ind,.bn-notch')); }); }
+  for (const id of ['tabs', 'bottomnav']) { const nav = $('#' + id); if (nav) o.forEach(r => { const a = nav.querySelector(`a[data-r="${r}"]`); if (a) nav.insertBefore(a, nav.querySelector('.rail-ind,.bn-notch')); }); }
 }
 /* the rail's side bar and the bottom bar's notch sit by the open tab; a new tab is scrolled to the middle of the bottom bar */
 let navFirst = true;
@@ -1582,7 +1598,7 @@ function navDragEnd(commit) {
   if (!d.started) return;
   navClickBlock = Date.now(); // the release isn't a click on the tab
   if (!commit || d.idx == null) return;
-  const order = [...d.nav.querySelectorAll('a')].map(a => a.getAttribute('href').slice(1)).filter(r => r !== d.id);
+  const order = [...d.nav.querySelectorAll('a')].map(a => a.dataset.r).filter(r => r !== d.id);
   order.splice(d.idx, 0, d.id);
   if (order.join() === navOrder().join()) return;
   S.layout = Object.assign({}, S.layout, { nav: order }); applyNav(); placeNav();
@@ -1595,7 +1611,7 @@ for (const id of ['tabs', 'bottomnav']) {
   nav.addEventListener('contextmenu', e => { if (ndrag) e.preventDefault(); });
   nav.addEventListener('pointerdown', e => {
     const a = e.target.closest('a'); if (!a || e.button !== 0) return;
-    const d = ndrag = { a, nav, id: a.getAttribute('href').slice(1), x0: e.clientX, y0: e.clientY, pid: e.pointerId, touch: e.pointerType !== 'mouse', started: false, idx: null };
+    const d = ndrag = { a, nav, id: a.dataset.r, x0: e.clientX, y0: e.clientY, pid: e.pointerId, touch: e.pointerType !== 'mouse', started: false, idx: null };
     if (d.touch) d.timer = setTimeout(() => { if (ndrag === d) navDragStart(d); }, 400); // press and hold
   });
   nav.addEventListener('pointermove', e => {
@@ -2801,7 +2817,359 @@ function jobsOpen(jobs) {
     <button type="button" class="btn small" data-act="hjob-add" style="margin-bottom:12px">Add a job</button>
     ${sorted.length ? `<div class="hs-jobs">${sorted.map(one).join('')}</div>` : '<div class="empty">Nothing logged yet. Ideas: gutters, smoke alarm test, solar panel check, EV charger check, extractor fan filters.</div>'}`;
 }
-const ROUTES = { overview: viewOverview, property: viewProperty, solar: viewSolar, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage, savings: viewSavings, documents: viewDocs }; // Budget merged into Overview; Transactions tab removed
+/* ---------- family calendar (#calendar): the calendar called "Family" in Outlook.com, read and written through Microsoft Graph.
+   The alerts are the calendar's own, so each phone shows them from its Calendar app: no push and no email.
+   1. The event's Outlook reminder (1 week before by default). Outlook keeps one reminder per event.
+   2. The morning alert: a short event at 07:00 on the day called "Today: <event>", tagged "Morning alert", whose reminder goes off
+      when it starts. It carries the id of the event it is for, so changing or deleting the event here changes or deletes it too.
+   Who an event is for is kept in its Outlook categories. The family's names are set on the Calendar page (saved with your data). ---------- */
+const CAL_SCOPES = ['Calendars.ReadWrite']; // asked for separately, the first time the calendar is opened
+const CAL_NAME = 'Family', CAL_TZ = 'Europe/London', CAL_MORN = 'Morning alert';
+const CAL_PROP = 'String {00020329-0000-0000-C000-000000000046} Name DashboardMorningFor';
+const CAL_REMS = [['', 'No reminder'], ['15', '15 min before'], ['60', '1 hour before'], ['eve', 'Evening before (19:00)'], ['1440', '1 day before'], ['10080', '1 week before']];
+const CAL_REPS = [['none', "Doesn't repeat"], ['daily', 'Every day'], ['weekly', 'Every week'], ['fortnightly', 'Every 2 weeks'], ['monthly', 'Every month'], ['yearly', 'Every year']];
+const CAL_DOW = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const CAL_BELL = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>';
+const CAL_TPL = [
+  ['Appointment', { time: '09:00', end: '09:30', rem: '10080', morn: true }],
+  ['Bin day', { title: 'Bin day', allDay: true, rep: 'weekly', rem: 'eve', morn: false }],
+  ['Club or activity', { time: '17:00', end: '18:00', rep: 'weekly', rem: '60', morn: false }],
+  ['Birthday', { title: 'Birthday – ', allDay: true, rep: 'yearly', rem: '10080', morn: true }],
+  ['Trip or day out', { allDay: true, rem: '10080', morn: true }]
+];
+const CAL = { status: 'idle', calId: null, canEdit: true, events: [], from: '', to: '', view: null, busy: false, form: null, saving: false };
+const calPeople = () => ((S.layout && S.layout.calPeople) || []).filter(Boolean);
+const calWk = d => d.toLocaleDateString('en-GB', { weekday: 'short' });
+const calDay = iso => { const d = parseISO(iso); return `${calWk(d)} ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}`; };
+const calFull = iso => { const d = parseISO(iso); return `${calWk(d)} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
+const calEve = (allDay, time) => allDay || !time ? 300 : 300 + tmins(time); // minutes from 19:00 the evening before to the start
+function calColour(who) { const p = calPeople(), i = who.length === 1 ? p.indexOf(who[0]) : -1; return i < 0 ? 'cp-all' : 'cp' + (i % 5); }
+function calRemLabel(e) {
+  if (e.rem == null) return 'No reminder';
+  if (e.rem === calEve(e.allDay, e.time)) return 'Evening before (19:00)';
+  const o = CAL_REMS.find(x => x[0] === String(e.rem)); if (o) return o[1];
+  return e.rem % 1440 === 0 ? `${e.rem / 1440} days before` : e.rem % 60 === 0 ? `${e.rem / 60} hours before` : `${e.rem} min before`;
+}
+
+async function calToken(ask) {
+  try { return (await G.msal.acquireTokenSilent({ scopes: CAL_SCOPES, account: G.account })).accessToken; }
+  catch (e) { if (ask) await G.msal.acquireTokenRedirect({ scopes: CAL_SCOPES, account: G.account }); throw { code: 'consent' }; }
+}
+async function cfetch(path, opts = {}) {
+  const t = await calToken(false);
+  const h = { Authorization: 'Bearer ' + t, Prefer: `outlook.timezone="${CAL_TZ}", outlook.body-content-type="text"` };
+  if (opts.body) h['Content-Type'] = 'application/json';
+  const r = await fetch(path.startsWith('http') ? path : GRAPH + path, Object.assign({}, opts, { headers: h, cache: 'no-store' }));
+  if (r.status === 401) throw { code: 'consent', status: 401 };
+  if (!r.ok) throw { code: 'http', status: r.status };
+  return r.status === 204 ? null : r.json();
+}
+function calGrid(view) { // Monday-first weeks covering the month
+  const first = new Date(view[0], view[1], 1), off = (first.getDay() + 6) % 7, dim = new Date(view[0], view[1] + 1, 0).getDate();
+  return { start: isoOf(new Date(view[0], view[1], 1 - off)), n: Math.ceil((off + dim) / 7) * 7 };
+}
+function calRange() {
+  if (!CAL.view) { const t = parseISO(todayISO()); CAL.view = [t.getFullYear(), t.getMonth()]; }
+  const g = calGrid(CAL.view), t = todayISO(), end = addDays(g.start, g.n), wk = addDays(t, 8);
+  return { from: g.start < t ? g.start : t, to: end > wk ? end : wk };
+}
+function calNorm(e) {
+  const cats = e.categories || [], s = (e.start && e.start.dateTime) || '', en = (e.end && e.end.dateTime) || '';
+  return { id: e.id, master: e.seriesMasterId || e.id, title: e.subject || '(no title)', date: s.slice(0, 10), endDate: en.slice(0, 10),
+    allDay: !!e.isAllDay, time: e.isAllDay ? '' : s.slice(11, 16), end: e.isAllDay ? '' : en.slice(11, 16),
+    who: cats.filter(c => c !== CAL_MORN), morn: cats.includes(CAL_MORN), rem: e.isReminderOn ? e.reminderMinutesBeforeStart : null,
+    where: (e.location && e.location.displayName) || '', recurs: !!e.seriesMasterId || !!e.recurrence };
+}
+async function calLoad(force) {
+  if (S.mode !== 'graph' || CAL.busy) return;
+  const { from, to } = calRange();
+  if (!force && !(CAL.status === 'idle' || (CAL.status === 'ready' && (CAL.from !== from || CAL.to !== to)))) return;
+  CAL.busy = true; if (CAL.status !== 'ready') CAL.status = 'loading';
+  try {
+    if (!CAL.calId) {
+      const j = await cfetch('/me/calendars?$select=id,name,canEdit&$top=100');
+      const c = (j.value || []).find(x => String(x.name || '').trim().toLowerCase() === CAL_NAME.toLowerCase());
+      if (!c) { CAL.status = 'nocal'; return; }
+      CAL.calId = c.id; CAL.canEdit = c.canEdit !== false;
+    }
+    const iso = d => encodeURIComponent(parseISO(d).toISOString());
+    let url = `/me/calendars/${CAL.calId}/calendarView?startDateTime=${iso(from)}&endDateTime=${iso(to)}&$top=200&$orderby=start/dateTime`
+      + '&$select=id,subject,start,end,isAllDay,categories,isReminderOn,reminderMinutesBeforeStart,location,seriesMasterId,type';
+    const out = [];
+    while (url) { const j = await cfetch(url); out.push(...(j.value || [])); url = j['@odata.nextLink'] || null; }
+    CAL.events = out.map(calNorm); CAL.from = from; CAL.to = to; CAL.status = 'ready';
+  } catch (e) { CAL.status = e && e.code === 'consent' ? 'consent' : 'error'; }
+  finally { CAL.busy = false; if (route() === 'calendar' || route() === 'overview') render(); }
+}
+function calOn(key) { // events on a day, all-day ones first; morning alerts are left out (they show on the event as a sun)
+  const ev = CAL.events.filter(e => !e.morn && (e.allDay ? e.date <= key && key < (e.endDate > e.date ? e.endDate : addDays(e.date, 1)) : e.date === key));
+  return ev.sort((a, b) => (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title));
+}
+const calHasMorn = e => CAL.events.some(m => m.morn && m.date === e.date && m.title === 'Today: ' + e.title);
+function calAlerts(e) { const l = []; if (e.rem != null) l.push(calRemLabel(e)); if (calHasMorn(e)) l.push('morning of'); return l.length ? l.join(' · ') : 'No alert'; }
+
+/* ---------- quick add: "Dentist Sam Tue 3pm", "Swimming Ellie every Wed 5:30pm" ---------- */
+function calParse(text) {
+  let t = ' ' + text + ' ';
+  const out = { who: [], date: todayISO(), time: '', rep: 'none' };
+  for (const p of [...calPeople()].sort((a, b) => b.length - a.length)) {
+    const re = new RegExp('(^|[^\\p{L}\\d])' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![\\p{L}\\d])', 'iu');
+    if (re.test(t)) { out.who.push(p); t = t.replace(re, '$1 '); }
+  }
+  if (/\b(everyone|family|all of us)\b/i.test(t)) { out.who = []; t = t.replace(/\b(everyone|family|all of us)\b/i, ' '); }
+  let m = t.match(/\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b/i);
+  if (m && +m[1] >= 1 && +m[1] <= 12) { out.time = pad(+m[1] % 12 + (/pm/i.test(m[3]) ? 12 : 0)) + ':' + (m[2] || '00'); t = t.replace(m[0], ' '); }
+  else if ((m = t.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/))) { out.time = pad(+m[1]) + ':' + m[2]; t = t.replace(m[0], ' '); }
+  if (/\bevery\s+(other|2nd|second)\b/i.test(t)) { out.rep = 'fortnightly'; t = t.replace(/\bevery\s+(other|2nd|second)\b/i, ' '); }
+  else if (/\b(every|weekly)\b/i.test(t)) { out.rep = 'weekly'; t = t.replace(/\b(every|weekly)\b/i, ' '); }
+  const today = parseISO(todayISO());
+  if ((m = t.match(/\b(today|tonight|tomorrow)\b/i))) { out.date = addDays(todayISO(), /tomorrow/i.test(m[1]) ? 1 : 0); t = t.replace(m[0], ' '); }
+  else if ((m = t.match(/\b(?:on\s+)?(sun|mon|tue|wed|thu|fri|sat)(?:day|s|sday|nesday|rsday|urday)?\b/i))) {
+    const dow = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(m[1].toLowerCase());
+    out.date = addDays(todayISO(), (dow - today.getDay() + 7) % 7); t = t.replace(m[0], ' ');
+  } else if ((m = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) {
+    let y = m[3] ? (+m[3] < 100 ? 2000 + +m[3] : +m[3]) : today.getFullYear(), d = new Date(y, +m[2] - 1, +m[1]);
+    if (!m[3] && d < today) d = new Date(y + 1, +m[2] - 1, +m[1]);
+    if (d.getDate() === +m[1]) out.date = isoOf(d); t = t.replace(m[0], ' ');
+  }
+  t = t.replace(/\b(at|on|for|with)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  out.title = t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+  return out;
+}
+function calPreview(text) {
+  if (!text.trim()) return '';
+  const p = calParse(text), c = (k, v) => `<span class="cal-pv"><span>${k}</span> <b>${esc(v)}</b></span>`;
+  return '<span class="muted">Will add:</span>' + c('What', p.title || '(add a title)') + c('When', calFull(p.date) + (p.time ? ' ' + p.time : ' · all day'))
+    + c('Who', p.who.join(', ') || 'Everyone') + (p.rep !== 'none' ? c('Repeats', CAL_REPS.find(x => x[0] === p.rep)[1]) : '') + c('Alerts', '1 week before, 07:00 on the day');
+}
+
+/* ---------- the page ---------- */
+function calEvBtn(e) {
+  return `<button type="button" class="cal-ev ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}" title="${esc((e.time ? e.time + ' ' : '') + e.title)}">${e.time ? `<span class="cal-t">${esc(e.time)}</span> ` : ''}${esc(e.title)}</button>`;
+}
+function calUpcoming(days, compact) {
+  const t = todayISO(); let h = '';
+  for (let i = 0; i < days; i++) {
+    const k = addDays(t, i), ev = calOn(k); if (!ev.length) continue;
+    h += `<div class="cal-up-d"><div class="cal-up-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : esc(calDay(k))}</div>${ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}">
+      <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}</div>`;
+  }
+  return h || `<div class="empty">Nothing in the next ${days} days.</div>`;
+}
+function calStateHtml(small) {
+  if (CAL.status === 'consent') return `<div class="cal-gate"><p>The dashboard needs your OK to read and add events in your Outlook calendar. Microsoft asks once.</p><button type="button" class="btn primary" data-act="cal-connect">Connect the calendar</button></div>`;
+  if (CAL.status === 'nocal') return `<div class="cal-gate"><p>There's no calendar called <b>${CAL_NAME}</b> in your Outlook yet.</p>${small ? '<a class="btn" href="#calendar">Set it up</a>' : `<button type="button" class="btn primary" data-act="cal-create">Create the ${CAL_NAME} calendar</button>`}</div>`;
+  if (CAL.status === 'error') return `<div class="cal-gate"><p>Couldn't load the calendar. Check you're online.</p><button type="button" class="btn" data-act="cal-retry">Try again</button></div>`;
+  if (CAL.status !== 'ready') return '<div class="empty">Loading the calendar…</div>';
+  return '';
+}
+function viewCalendar() {
+  if (S.mode !== 'graph') return '<section class="panel"><div class="empty">The calendar needs the Microsoft sign-in.</div></section>';
+  calLoad();
+  const gate = calStateHtml(false);
+  const head = `<div class="cal-top"><h2>Family calendar</h2>${CAL.status === 'ready' ? '<span class="chip good">Synced with Outlook</span>' : ''}</div>`;
+  if (gate) return head + `<section class="panel">${gate}</section>` + calHelp();
+  const [y, m] = CAL.view, g = calGrid(CAL.view), t = todayISO(), ro = !CAL.canEdit;
+  let cells = '';
+  for (let i = 0; i < g.n; i++) {
+    const k = addDays(g.start, i), d = parseISO(k), ev = calOn(k), out = d.getMonth() !== m;
+    cells += `<div class="cal-cell${out ? ' out' : ''}${k === t ? ' today' : ''}${ev.length ? ' has' : ''}"><button type="button" class="cal-num" ${ro ? 'disabled' : `data-act="cal-new" data-d="${k}"`} aria-label="${ro ? '' : 'Add an event on '}${esc(calFull(k))}">${d.getDate()}</button>
+      ${ev.slice(0, 3).map(calEvBtn).join('')}${ev.length > 3 ? `<span class="cal-more">+${ev.length - 3} more</span>` : ''}</div>`;
+  }
+  let agenda = ''; // phones: the month as a list, as the grid is too small to read there
+  for (let i = 0; i < g.n; i++) { const k = addDays(g.start, i); if (parseISO(k).getMonth() !== m) continue; const ev = calOn(k); if (ev.length) agenda += `<div class="cal-up-d"><div class="cal-up-h${k === t ? ' now' : ''}">${esc(calDay(k))}</div>${ev.map(calEvBtn).join('')}</div>`; }
+  const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  const qa = ro ? '<p class="muted small">This calendar is view only for you.</p>' : `<form class="cal-qa" id="cal-qa-form" autocomplete="off">
+      <label for="cal-qa">Quick add <span class="muted">– type it how you'd say it</span></label>
+      <div class="cal-qa-row"><input id="cal-qa" maxlength="120" placeholder="e.g. ${esc(['Dentist', calPeople()[0], 'Tue 3pm'].filter(Boolean).join(' '))}"><button type="button" class="btn" data-act="cal-qa-details">Add details…</button><button type="submit" class="btn primary">Add</button></div>
+      <div class="cal-qa-prev" id="cal-qa-prev" aria-live="polite"></div>
+      <div class="cal-tpls"><span class="muted small">Or start from:</span>${CAL_TPL.map(([l], i) => `<button type="button" class="chip act" data-act="cal-tpl" data-n="${i}">${esc(l)}</button>`).join('')}</div></form>`;
+  return head + `<section class="panel cal-add">${qa}</section>
+    <div class="cal-wrap">
+      <section class="panel cal-month" aria-label="${esc(month)}">
+        <div class="cal-bar"><button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">${DR_PREV}</button><b>${esc(month)}</b><button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">${DR_NEXT}</button>
+          <button type="button" class="btn small" data-act="cal-today">Today</button>${CAL.busy ? '<span class="muted small">Updating…</span>' : ''}${ro ? '' : '<button type="button" class="btn primary small cal-new" data-act="cal-new">+ Add event</button>'}</div>
+        <div class="cal-grid" role="presentation">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(w => `<div class="cal-wd">${w}</div>`).join('')}${cells}</div>
+        <div class="cal-agenda">${agenda || '<div class="empty">Nothing this month.</div>'}</div>
+      </section>
+      <aside class="cal-side">
+        <section class="panel"><div class="panel-h"><h3>Next 7 days</h3></div>${calUpcoming(7)}</section>
+        ${calHelp()}
+      </aside>
+    </div>`;
+}
+function calHelp() {
+  const p = calPeople();
+  return `<section class="panel cal-help"><div class="panel-h"><h3>How the alerts work</h3></div>
+    <ol><li>Events save to the <b>${CAL_NAME}</b> calendar in Outlook.com.</li>
+      <li>Each event has its Outlook reminder: <b>1 week before</b> unless you pick another.</li>
+      <li>The <b>morning alert</b> is a short event at 07:00 on the day called "Today: …". Its reminder goes off at 07:00.</li>
+      <li>Phones show both from their own Calendar app. No push or email is sent.</li></ol>
+    <details class="cal-setup"><summary>Set up the family's phones</summary><ol>
+      <li>In Outlook.com, open Calendar, then the ⋯ beside <b>${CAL_NAME}</b> › <b>Sharing and permissions</b>. Add each person's email with <b>Can edit</b>.</li>
+      <li>They accept the invitation, then add their Outlook account on their iPhone: Settings › Apps › Calendar › Calendar Accounts › Add Account.</li>
+      <li>Check reminders come through for them: add a test event 20 minutes ahead with a 15-minute reminder.</li></ol></details>
+    <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
+      <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Sam, Alex, Ellie, Jack"><button type="submit" class="btn small">Save</button></div>
+      ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form></section>`;
+}
+function ovCalPanel() { // the Overview's Next 7 days box
+  if (S.mode !== 'graph') return '';
+  calLoad();
+  return `<section class="panel" aria-labelledby="ovcal-h"><div class="panel-h"><h3 id="ovcal-h">Next 7 days</h3><a class="right" href="#calendar">Open calendar</a></div>${calStateHtml(true) || calUpcoming(7, true)}</section>`;
+}
+
+/* ---------- the event sheet ---------- */
+function calFormFill(f) {
+  CAL.form = f;
+  $('#cal-title-h').textContent = f.id ? 'Event details' : 'Add event';
+  $('#cal-title').value = f.title || ''; $('#cal-date').value = f.date || todayISO();
+  $('#cal-allday').checked = !!f.allDay; $('#cal-time').value = f.time || '09:00'; $('#cal-end').value = f.end || '';
+  $('#cal-rep').innerHTML = CAL_REPS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('') + (f.rep === 'keep' ? '<option value="keep">As set in Outlook</option>' : '');
+  $('#cal-rep').value = f.rep || 'none';
+  const custom = f.rem && !CAL_REMS.some(x => x[0] === f.rem) ? `<option value="${esc(f.rem)}">${esc(calRemLabel({ rem: +f.rem }))}</option>` : '';
+  $('#cal-rem').innerHTML = CAL_REMS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('') + custom;
+  $('#cal-rem').value = f.rem == null ? '' : f.rem;
+  $('#cal-morn').checked = !!f.morn; $('#cal-where').value = f.where || ''; $('#cal-notes').value = f.notes || '';
+  $('#cal-del').hidden = !f.id; $('#cal-err').hidden = true;
+  calFormPaint();
+}
+function calFormPaint() {
+  const f = CAL.form; if (!f) return;
+  const p = calPeople();
+  $('#cal-who').innerHTML = [...p, 'Everyone'].map(n => { const on = n === 'Everyone' ? !f.who.length : f.who.includes(n);
+    return `<button type="button" class="cal-tag ${on ? calColour(n === 'Everyone' ? [] : [n]) + ' on' : ''}" data-act="cal-who" data-n="${esc(n)}" aria-pressed="${on}">${esc(n)}</button>`; }).join('')
+    + (p.length ? '' : '<span class="muted small">Add the family\'s names on the Calendar page to pick who it\'s for.</span>');
+  $('#cal-times').hidden = $('#cal-allday').checked;
+  const rem = $('#cal-rem').value, morn = $('#cal-morn').checked, who = f.who.join(', ') || 'Everyone';
+  const rl = rem ? CAL_REMS.find(x => x[0] === rem) : null, rtxt = rl ? rl[1].toLowerCase() : rem ? calRemLabel({ rem: +rem }) : '';
+  $('#cal-sum').textContent = !rem && !morn ? 'No alerts. The event still shows on everyone\'s calendar.'
+    : `${who}: alert ${[rem ? rtxt : '', morn ? 'at 07:00 on the day' : ''].filter(Boolean).join(', and ')}, from the calendar on their phone.`;
+}
+function calNewForm(pre) {
+  calFormFill(Object.assign({ id: null, title: '', who: [], date: todayISO(), allDay: false, time: '09:00', end: '10:00', rep: 'none', rem: '10080', morn: true, where: '', notes: '', mornIds: [] }, pre || {}));
+  openSheet('cal-sheet');
+}
+const calRepOf = r => { if (!r || !r.pattern) return 'none'; const p = r.pattern;
+  if (r.range && r.range.type !== 'noEnd') return 'keep';
+  if (p.type === 'daily' && p.interval === 1) return 'daily';
+  if (p.type === 'weekly' && (p.daysOfWeek || []).length === 1) return p.interval === 1 ? 'weekly' : p.interval === 2 ? 'fortnightly' : 'keep';
+  if (p.type === 'absoluteMonthly' && p.interval === 1) return 'monthly';
+  if (p.type === 'absoluteYearly' && p.interval === 1) return 'yearly';
+  return 'keep'; };
+async function calOpenEvent(occId) {
+  const ev = CAL.events.find(e => e.id === occId); if (!ev) return;
+  try {
+    const m = await cfetch(`/me/events/${encodeURIComponent(ev.master)}?$select=subject,start,end,isAllDay,categories,isReminderOn,reminderMinutesBeforeStart,location,body,recurrence`);
+    const n = calNorm(Object.assign(m, { id: ev.master }));
+    const flt = encodeURIComponent(`singleValueExtendedProperties/Any(ep: ep/id eq '${CAL_PROP}' and ep/value eq '${ev.master.replace(/'/g, "''")}')`);
+    const ms = await cfetch(`/me/calendars/${CAL.calId}/events?$filter=${flt}&$select=id`).catch(() => ({ value: [] }));
+    const rem = n.rem == null ? '' : n.rem === calEve(n.allDay, n.time) ? 'eve' : String(n.rem);
+    calFormFill({ id: ev.master, title: n.title, who: n.who, date: n.date, allDay: n.allDay, time: n.time || '09:00', end: n.end, rep: calRepOf(m.recurrence), rem,
+      morn: (ms.value || []).length > 0, mornIds: (ms.value || []).map(x => x.id), where: n.where, notes: ((m.body && m.body.content) || '').trim(), recurs: !!m.recurrence });
+    if (!CAL.canEdit) { toast('This calendar is view only for you.'); }
+    openSheet('cal-sheet');
+  } catch (e) { toast(e && e.code === 'consent' ? 'Connect the calendar first.' : 'Couldn\'t open that event. Check you\'re online and try again.', true); }
+}
+function calRecur(rep, date) {
+  const d = parseISO(date), range = { type: 'noEnd', startDate: date };
+  if (rep === 'daily') return { pattern: { type: 'daily', interval: 1 }, range };
+  if (rep === 'weekly' || rep === 'fortnightly') return { pattern: { type: 'weekly', interval: rep === 'weekly' ? 1 : 2, daysOfWeek: [CAL_DOW[d.getDay()]], firstDayOfWeek: 'monday' }, range };
+  if (rep === 'monthly') return { pattern: { type: 'absoluteMonthly', interval: 1, dayOfMonth: d.getDate() }, range };
+  if (rep === 'yearly') return { pattern: { type: 'absoluteYearly', interval: 1, dayOfMonth: d.getDate(), month: d.getMonth() + 1 }, range };
+  return null;
+}
+function calBodies(f, mainId) {
+  const st = f.allDay ? '00:00' : f.time, et = f.allDay ? '' : (f.end && f.end > f.time ? f.end : tfmt(Math.min(tmins(f.time) + 60, 23 * 60 + 59)));
+  const rem = f.rem === '' ? null : f.rem === 'eve' ? calEve(f.allDay, f.time) : +f.rem;
+  const main = { subject: f.title, isAllDay: f.allDay, categories: f.who, isReminderOn: rem != null, location: { displayName: f.where || '' }, body: { contentType: 'text', content: f.notes || '' },
+    start: { dateTime: `${f.date}T${st}:00`, timeZone: CAL_TZ }, end: { dateTime: f.allDay ? `${addDays(f.date, 1)}T00:00:00` : `${f.date}T${et}:00`, timeZone: CAL_TZ } };
+  if (rem != null) main.reminderMinutesBeforeStart = rem;
+  if (f.rep !== 'keep') { const r = calRecur(f.rep, f.date); if (r) main.recurrence = r; else if (f.id && f.recurs) main.recurrence = null; }
+  if (!mainId) return { main };
+  const mt = !f.allDay && tmins(f.time) <= 450 ? Math.max(0, tmins(f.time) - 60) : 420; // 07:00, or an hour before an early start
+  const morn = { subject: 'Today: ' + f.title, isAllDay: false, showAs: 'free', categories: [...f.who, CAL_MORN], isReminderOn: true, reminderMinutesBeforeStart: 0,
+    start: { dateTime: `${f.date}T${tfmt(mt)}:00`, timeZone: CAL_TZ }, end: { dateTime: `${f.date}T${tfmt(mt + 5)}:00`, timeZone: CAL_TZ },
+    body: { contentType: 'text', content: `Morning alert for "${f.title}", added by the dashboard. Change or delete the event there and this follows.` },
+    singleValueExtendedProperties: [{ id: CAL_PROP, value: mainId }] };
+  const r = f.rep !== 'keep' ? calRecur(f.rep, f.date) : null; if (r) morn.recurrence = r;
+  return { main, morn };
+}
+async function calSave(f) {
+  let id = f.id;
+  if (id) await cfetch(`/me/events/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(calBodies(f).main) });
+  else id = (await cfetch(`/me/calendars/${CAL.calId}/events`, { method: 'POST', body: JSON.stringify(calBodies(f).main) })).id;
+  for (const m of f.mornIds || []) await cfetch(`/me/events/${encodeURIComponent(m)}`, { method: 'DELETE' }).catch(() => {}); // the old morning alert, if any
+  if (f.morn) await cfetch(`/me/calendars/${CAL.calId}/events`, { method: 'POST', body: JSON.stringify(calBodies(f, id).morn) });
+  return id;
+}
+function calReadForm() {
+  const f = Object.assign({}, CAL.form);
+  f.title = $('#cal-title').value.trim(); f.date = $('#cal-date').value; f.allDay = $('#cal-allday').checked;
+  f.time = $('#cal-time').value || '09:00'; f.end = $('#cal-end').value; f.rep = $('#cal-rep').value; f.rem = $('#cal-rem').value;
+  f.morn = $('#cal-morn').checked; f.where = $('#cal-where').value.trim(); f.notes = $('#cal-notes').value.trim();
+  return f;
+}
+const calDone = (f, verb) => `${verb} ${f.title} on ${calFull(f.date)}${f.allDay ? '' : ' at ' + f.time}.` + (f.rem || f.morn ? ` Alerts: ${[f.rem ? (f.rem === 'eve' ? 'evening before' : (CAL_REMS.find(x => x[0] === f.rem) || [0, calRemLabel({ rem: +f.rem })])[1].toLowerCase()) : '', f.morn ? '07:00 on the day' : ''].filter(Boolean).join(' and ')}.` : '');
+async function calQuick(text) {
+  const p = calParse(text);
+  const f = { id: null, title: p.title, who: p.who, date: p.date, allDay: !p.time, time: p.time || '09:00', end: '', rep: p.rep, rem: '10080', morn: true, where: '', notes: '', mornIds: [] };
+  if (!p.title) { calNewForm(f); return; }
+  try { await calSave(f); $('#cal-qa').value = ''; $('#cal-qa-prev').innerHTML = ''; toast(calDone(f, 'Added')); CAL.view = [parseISO(f.date).getFullYear(), parseISO(f.date).getMonth()]; await calLoad(true); }
+  catch { toast('Couldn\'t add it. Check you\'re online and try again.', true); }
+}
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act^="cal-"]'); if (!el) return;
+  const a = el.dataset.act;
+  if (a === 'cal-prev' || a === 'cal-next') { const d = a === 'cal-prev' ? -1 : 1; let [y, m] = CAL.view; m += d; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } CAL.view = [y, m]; render(); calLoad(); }
+  else if (a === 'cal-today') { CAL.view = null; render(); calLoad(); }
+  else if (a === 'cal-connect') { try { await calToken(true); } catch {} }
+  else if (a === 'cal-retry') { CAL.status = 'idle'; render(); }
+  else if (a === 'cal-create') {
+    el.disabled = true;
+    try { const c = await cfetch('/me/calendars', { method: 'POST', body: JSON.stringify({ name: CAL_NAME }) }); CAL.calId = c.id; CAL.canEdit = true; CAL.status = 'idle'; toast(`Made the ${CAL_NAME} calendar in Outlook. Share it with the family next: see "Set up the family's phones".`); render(); }
+    catch { el.disabled = false; toast('Couldn\'t create the calendar. Check you\'re online and try again.', true); }
+  }
+  else if (a === 'cal-new') calNewForm(el.dataset.d ? { date: el.dataset.d } : {});
+  else if (a === 'cal-tpl') { const t = CAL_TPL[+el.dataset.n]; if (t) calNewForm(Object.assign({ end: '' }, t[1])); }
+  else if (a === 'cal-qa-details') { const q = $('#cal-qa').value.trim(); if (!q) { calNewForm(); return; } const p = calParse(q); $('#cal-qa').value = ''; $('#cal-qa-prev').innerHTML = ''; calNewForm({ title: p.title, who: p.who, date: p.date, allDay: !p.time, time: p.time || '09:00', end: '', rep: p.rep }); }
+  else if (a === 'cal-open') calOpenEvent(el.dataset.id);
+  else if (a === 'cal-who') { const f = CAL.form, n = el.dataset.n; if (!f) return; if (n === 'Everyone') f.who = []; else f.who = f.who.includes(n) ? f.who.filter(x => x !== n) : [...f.who, n]; calFormPaint(); }
+  else if (a === 'cal-del') {
+    const f = CAL.form; if (!f || !f.id) return;
+    askConfirm(`Delete ${f.title}?`, f.recurs ? 'This deletes every repeat of it, and its morning alert, from the Family calendar.' : 'This deletes it, and its morning alert, from the Family calendar.', 'Delete', async () => {
+      try { await cfetch(`/me/events/${encodeURIComponent(f.id)}`, { method: 'DELETE' }); for (const m of f.mornIds || []) await cfetch(`/me/events/${encodeURIComponent(m)}`, { method: 'DELETE' }).catch(() => {}); toast(`Deleted ${f.title}.`); await calLoad(true); }
+      catch { toast('Couldn\'t delete it. Check you\'re online and try again.', true); }
+    });
+  }
+});
+document.addEventListener('input', e => { if (e.target.id === 'cal-qa') { const p = $('#cal-qa-prev'); if (p) p.innerHTML = calPreview(e.target.value); } });
+document.addEventListener('change', e => { if (['cal-allday', 'cal-rem', 'cal-morn'].includes(e.target.id)) calFormPaint(); });
+document.addEventListener('submit', async e => {
+  const f = e.target;
+  if (f.id === 'cal-qa-form') { e.preventDefault(); const q = $('#cal-qa').value.trim(); if (q) calQuick(q); else toast('Type an event first, e.g. Dentist Tue 3pm.'); }
+  else if (f.id === 'cal-people-form') {
+    e.preventDefault();
+    const names = [...new Set($('#cal-people').value.split(',').map(x => x.trim().slice(0, 30)).filter(x => x && x.toLowerCase() !== 'everyone'))].slice(0, 10);
+    S.layout = Object.assign({}, S.layout, { calPeople: names }); render();
+    try { await saveFin('layout'); toast(names.length ? 'Family members saved.' : 'Family members cleared.'); } catch {}
+  }
+  else if (f.id === 'cal-form') {
+    e.preventDefault(); if (CAL.saving) return;
+    const x = calReadForm(), err = $('#cal-err');
+    if (!x.title) { err.textContent = 'Add what the event is.'; err.hidden = false; return; }
+    if (!x.date) { err.textContent = 'Pick a date.'; err.hidden = false; return; }
+    if (!CAL.canEdit) { err.textContent = 'This calendar is view only for you.'; err.hidden = false; return; }
+    CAL.saving = true; const btn = $('#cal-save'); btn.disabled = true;
+    try { await calSave(x); closeSheets(); toast(calDone(x, x.id ? 'Saved' : 'Added')); CAL.view = [parseISO(x.date).getFullYear(), parseISO(x.date).getMonth()]; await calLoad(true); }
+    catch (er) { err.textContent = er && er.code === 'consent' ? 'Your sign-in needs renewing. Reload the page and try again.' : 'Couldn\'t save it. Check you\'re online and try again.'; err.hidden = false; }
+    finally { CAL.saving = false; btn.disabled = false; }
+  }
+});
+
+
+const ROUTES = { overview: viewOverview, calendar: viewCalendar, property: viewProperty, solar: viewSolar, insurance: viewInsurance, pensions: viewPensions, home: viewHome, mortgage: viewMortgage, savings: viewSavings, documents: viewDocs }; // Budget merged into Overview; Transactions tab removed; Calendar added (12/2026)
 const route = () => { const r = location.hash.replace('#', ''); return ROUTES[r] ? r : 'overview'; };
 // when the balance was last set, as DD/MM/YY HH:MM (local time)
 function stamp(iso) {
@@ -2832,7 +3200,8 @@ function render() {
   applyNav();
   if (S.mode === 'signin' || S.mode === 'setup' || S.mode === 'error' || S.mode === 'config') { renderDue && $('#hdr-due') && ($('#hdr-due').hidden = true); return; } // never redraw under a drag in progress
   const r = route();
-  document.querySelectorAll('#tabs a, #bottomnav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + r ? 'page' : 'false'));
+  setLastSub(r);
+  document.querySelectorAll('#tabs a, #bottomnav a').forEach(a => { const g = a.dataset.r; a.setAttribute('aria-current', GROUP_OF[r] === g ? 'page' : 'false'); a.setAttribute('href', '#' + (GROUP_OF[r] === g ? r : lastSub(g))); });
   placeNav();
   document.body.classList.toggle('hide-vals', valsHidden()); showVals();
   renderDue();
@@ -2860,7 +3229,7 @@ function render() {
   const selStart = qid ? document.activeElement.selectionStart : 0;
   main.dataset.view = r;
   drawerOut = null; // the view sets it if one of its cards is open
-  main.innerHTML = banner + ROUTES[r]();
+  main.innerHTML = subTabs(r) + banner + ROUTES[r]();
   if (r === 'documents') loadOrphans();
   paintDrawer();
   if (valsHidden()) { maskText(main); maskText($('#drawer')); }
