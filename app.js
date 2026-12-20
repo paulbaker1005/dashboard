@@ -2913,6 +2913,15 @@ function calDue() {
 function calEvBtn(e) {
   return `<button type="button" class="cal-ev ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}" title="${esc((e.allDay ? '' : e.time + ' ') + e.title)}">${e.allDay ? '' : `<span class="cal-t">${esc(e.time)}</span> `}${esc(e.title)}</button>`;
 }
+function calUpcoming(days, compact) {
+  const t = todayISO(); let h = '';
+  for (let i = 0; i < days; i++) {
+    const k = addDays(t, i), ev = calOn(k), bh = calBH(k); if (!ev.length && !bh) continue;
+    h += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}">
+      <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}</div>`;
+  }
+  return h || `<div class="empty">Nothing in the next ${days} days.</div>`;
+}
 function viewCalendar() {
   if (!CAL.view) { const t = parseISO(todayISO()); CAL.view = [t.getFullYear(), t.getMonth()]; }
   const [y, m] = CAL.view, g = calGrid(CAL.view), t = todayISO();
@@ -2931,17 +2940,22 @@ function viewCalendar() {
           <button type="button" class="btn small" data-act="cal-today">Today</button><button type="button" class="btn primary small cal-new" data-act="cal-new">+ Add event</button></div>
         <div class="cal-grid" role="presentation">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w, i) => `<div class="cal-wd${i > 4 ? ' off' : ''}">${w}</div>`).join('')}${cells}</div>
       </section>
+      <aside class="cal-side">
+        <section class="panel"><div class="panel-h"><h3>Next 7 days</h3></div>${calUpcoming(7)}</section>
+      </aside>
     </div>`;
 }
 function calSettingsHtml() { // in Settings (the cog): how the alerts work, and the family's names
   const p = calPeople();
+  if (!S.calSetOpen) return `<div class="pop-sec">Family calendar</div><div class="pop-acts pop-keep"><button type="button" class="btn" data-act="calset-open">Calendar settings</button></div>`;
   return `<div class="pop-sec">Family calendar</div>
-    <div class="pop-cal"><ol class="pop-cal-how"><li>Events are saved in the dashboard's own data file in OneDrive.</li>
+    <div class="pop-cal pop-keep"><ol class="pop-cal-how"><li>Events are saved in the dashboard's own data file in OneDrive.</li>
       <li>Alerts show in the <b>bell</b> and the <b>Due</b> bar: from <b>1 week before</b>, <b>the day before</b> or <b>on the day</b>, as set on each event.</li>
       <li>Nothing is sent to phones, and no push or email.</li></ol>
     <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
       <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Paul, Siobhan"><button type="submit" class="btn small">Save</button></div>
-      ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form></div>`;
+      ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form>
+    <div class="pop-acts"><button type="button" class="btn" data-act="calset-close">Close</button></div></div>`;
 }
 
 /* ---------- the event sheet ---------- */
@@ -3706,6 +3720,8 @@ document.addEventListener('click', async e => {
     hideVals = !hideVals; try { localStorage.setItem(HIDE_KEY, hideVals ? '1' : ''); } catch {}
     render(); if (railPop === 'gear') paintPop();
     toast(hideVals ? 'Values hidden on Overview, Savings, Mortgage and Pension.' : 'Values shown.');
+  } else if (act === 'calset-open' || act === 'calset-close') {
+    S.calSetOpen = act === 'calset-open'; paintPop();
   } else if (act === 'sched-edit' || act === 'sched-cancel') {
     S.schedEdit = act === 'sched-edit'; paintPop();
   } else if (act === 'sched-reset') {
