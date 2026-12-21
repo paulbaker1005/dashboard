@@ -955,6 +955,10 @@ function fileOwner(t) {
     return { obj: r, doc: 'home', data: h, dir: kind === 'hplan' ? 'Property/Floor plans' : kind === 'hroom' ? 'Property/Rooms/' + safeSeg(r.name, 'Other') : 'Property/Maintenance',
       label: kind === 'hplan' ? 'Floor plan' : kind === 'hroom' ? (r.name || 'Room') : `${r.what || 'House job'} ${r.date || ''}`.trim() };
   }
+  if (kind === 'hol') {
+    const cal = clone(S.cal) || {}; const r = (cal.trips || []).find(x => x && x.id === a); if (!r) return null;
+    return { obj: r, doc: 'cal', data: cal, dir: 'Calendar/Holidays/' + safeSeg(holName(r), 'Holiday'), label: holName(r) };
+  }
   if (kind === 'line') {
     const bud = clone(S.budget) || {}; const r = (bud.items || []).find(x => x.id === a); if (!r) return null;
     return { obj: r, doc: 'budget', data: bud, dir: 'Overview/Regular payments', label: r.name || 'Payment' };
@@ -1050,6 +1054,7 @@ function fileRecords() {
   for (const k of ['house', ...(ins.vehicles || []).map(v => v.policyKey).filter(Boolean)]) (ins[k] || []).forEach((r, i) => out.push([`pol|${k}|${i}`, r]));
   for (const [kind, arr] of [['item', h.items], ['svc', h.services], ['note', h.notes], ['hroom', hs.rooms], ['hjob', hs.jobs], ['mort', mo.items], ['prop', mo.properties], ['sav', (S.savings || {}).accounts], ['line', (S.budget || {}).items]])
     for (const r of arr || []) out.push([`${kind}|${r.id}`, r]);
+  for (const r of (S.cal && S.cal.trips) || []) if (r && r.id) out.push([`hol|${r.id}`, r]);
   out.push(['energy|x', h.energy], ['solar', h.solar], ['hplan', hs.plans]);
   return out.filter(([, r]) => r && Array.isArray(r.files) && r.files.length);
 }
@@ -1235,7 +1240,7 @@ function orphanList() {
 function goCard(t) {
   const [kind, a] = t.split('|');
   const at = { pol: ['insurance'], item: ['home', 'item:' + a], note: ['home', 'note:' + a, 'note:' + a], svc: ['home', 'b:boiler', 'home-boiler'], energy: ['home', 'b:energy', 'home-energy'], solar: ['solar'],
-    hplan: ['property', 'facts'], hroom: ['property', 'room:' + a], hjob: ['property', 'log'], mort: ['mortgage', 'loan:' + a], prop: ['mortgage', 'prop:' + a, 'prop:' + a], sav: ['savings', a], line: ['overview'] }[kind];
+    hplan: ['property', 'facts'], hroom: ['property', 'room:' + a], hjob: ['property', 'log'], hol: ['calendar', 'hol:' + a], mort: ['mortgage', 'loan:' + a], prop: ['mortgage', 'prop:' + a, 'prop:' + a], sav: ['savings', a], line: ['overview'] }[kind];
   if (!at) return;
   if (kind === 'pol') S.polTab = a;
   if (kind === 'sav') S.savFor = null;
@@ -3125,16 +3130,18 @@ const HOL_COLS = ['Teal', 'Orange', 'Sky', 'Pink', 'Lime', 'Purple', 'Gold', 'Re
 const HOL_COVERS = ['', 'Package (flights and hotel)', 'Flights', 'Hotel', 'Cruise', 'Parking', 'Excursions', 'Car hire', 'Transfers', 'Travel insurance', 'Other'];
 const HOL_BOARDS = ['', 'Room only', 'Self catering', 'Bed and breakfast', 'Half board', 'Full board', 'All inclusive'];
 const HOL_PARK = ['', 'Meet and greet', 'Park and ride', 'On airport', 'Off airport', 'Valet'];
+const HOL_FUEL = ['', 'Full to full', 'Full to empty', 'Same to same', 'Pre-purchase'];
 const HOL_XFER = ['', 'Private', 'Shared shuttle', 'Taxi', 'Hotel shuttle', 'Coach', 'Train or bus'];
 // each section of the form: [field, label, type, options]; types: text, date, time, money, num, select, check, wide (text over the full width)
 const HOL_SECT = {
   bookings: { title: 'Booked with', one: 'Company', add: 'Add a company', fields: [['company', 'Company', 'text'], ['covers', 'What it covers', 'select', HOL_COVERS], ['ref', 'Booking ref', 'text'], ['price', 'Total price (£)', 'money'], ['contact', 'Phone or website', 'wide']] },
-  flights: { title: 'Flights', one: 'Flight', add: 'Add a flight', fields: [['date', 'Date', 'date'], ['no', 'Flight number', 'text'], ['from', 'From (airport)', 'text'], ['to', 'To (airport)', 'text'], ['dep', 'Departs', 'time'], ['arr', 'Lands', 'time'], ['arrDate', 'Lands on (if a later day)', 'date'], ['checkin', 'Check-in opens (hours before)', 'num'], ['airline', 'Airline', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text']] },
+  flights: { title: 'Flights', one: 'Flight', add: 'Add a flight', fields: [['date', 'Date', 'date'], ['no', 'Flight number', 'text'], ['from', 'From (airport)', 'text'], ['to', 'To (airport)', 'text'], ['dep', 'Departs', 'time'], ['arr', 'Lands', 'time'], ['arrDate', 'Lands on (if a later day)', 'date'], ['checkin', 'Check-in opens (hours before)', 'num'], ['terminal', 'Terminal', 'text'], ['airline', 'Airline', 'text'], ['seats', 'Seats', 'text'], ['bags', 'Bags (e.g. 2 × 23kg hold)', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text']] },
   hotels: { title: 'Hotels', one: 'Hotel', add: 'Add a hotel', fields: [['name', 'Hotel name', 'wide'], ['address', 'Address', 'wide'], ['inDate', 'Check in', 'date'], ['inTime', 'From', 'time'], ['outDate', 'Check out', 'date'], ['outTime', 'By', 'time'], ['board', 'Board', 'select', HOL_BOARDS], ['room', 'Room', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
   cruises: { title: 'Cruise', one: 'Cruise', add: 'Add a cruise', fields: [['line', 'Cruise line', 'text'], ['ship', 'Ship', 'text'], ['cabin', 'Cabin', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']],
     sub: { key: 'stops', title: 'Sailing dates and stops (first = embark, last = disembark)', add: 'Add a stop', fields: [['date', 'Date', 'date'], ['port', 'Port (or At sea)', 'text'], ['arrive', 'Arrives', 'time'], ['depart', 'Departs', 'time']] } },
   parking: { title: 'Parking', one: 'Parking', add: 'Add parking', fields: [['company', 'Company', 'text'], ['airport', 'Airport or car park', 'text'], ['type', 'Type', 'select', HOL_PARK], ['inDate', 'Drop off', 'date'], ['inTime', 'At', 'time'], ['outDate', 'Pick up', 'date'], ['outTime', 'At', 'time'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
   transfers: { title: 'Transfers', one: 'Transfer', add: 'Add a transfer', fields: [['date', 'Date', 'date'], ['time', 'Pick-up time', 'time'], ['from', 'From (e.g. airport)', 'text'], ['to', 'To (e.g. hotel)', 'text'], ['type', 'Type', 'select', HOL_XFER], ['company', 'Company', 'text'], ['ref', 'Booking ref', 'text'], ['contact', 'Driver or company phone', 'text'], ['price', 'Price (£)', 'money']] },
+  cars: { title: 'Car hire', one: 'Car', add: 'Add car hire', fields: [['company', 'Company', 'text'], ['car', 'Car (group or model)', 'text'], ['pickPlace', 'Pick up at', 'wide'], ['pickDate', 'Pick up', 'date'], ['pickTime', 'At', 'time'], ['dropPlace', 'Drop off at (if different)', 'wide'], ['dropDate', 'Drop off', 'date'], ['dropTime', 'At', 'time'], ['fuel', 'Fuel policy', 'select', HOL_FUEL], ['excess', 'Excess (£)', 'money'], ['ref', 'Booking ref', 'text'], ['contact', 'Phone', 'text'], ['price', 'Price (£)', 'money']] },
   excursions: { title: 'Excursions', one: 'Excursion', add: 'Add an excursion', fields: [['date', 'Date', 'date'], ['time', 'Time', 'time'], ['title', 'What', 'wide'], ['location', 'Where (meeting point)', 'wide'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
   payments: { title: 'Payments and balances', one: 'Payment', add: 'Add a payment', fields: [['what', 'What (deposit, balance…)', 'text'], ['company', 'Pay to', 'text'], ['amount', 'Amount (£)', 'money'], ['due', 'Due by', 'date'], ['paid', 'Paid', 'check']] }
 };
@@ -3154,6 +3161,7 @@ function holDates(t) { // every date the holiday touches (payments not included:
   for (const c of t.cruises || []) for (const s of c.stops || []) d.push(s.date);
   for (const p of t.parking || []) d.push(p.inDate, p.outDate);
   for (const x of t.transfers || []) d.push(x.date);
+  for (const x of t.cars || []) d.push(x.pickDate, x.dropDate);
   for (const x of t.excursions || []) d.push(x.date);
   return d.filter(x => HOL_ISO.test(x || '')).sort();
 }
@@ -3169,7 +3177,7 @@ function holItemsOn(k, only) {
   const out = [];
   for (const t of only ? [only] : holTrips()) {
     for (const f of t.flights || []) {
-      if (f.date === k) out.push({ t, time: f.dep || '', kind: 'flight', text: 'Flight ' + holFlightLine(f) + (f.arr ? ` · lands ${f.arr}${f.arrDate && f.arrDate !== f.date ? ' next day' : ''}` : '') });
+      if (f.date === k) out.push({ t, time: f.dep || '', kind: 'flight', text: 'Flight ' + holFlightLine(f) + (f.terminal ? ` · terminal ${holShort(f.terminal)}` : '') + (f.arr ? ` · lands ${f.arr}${f.arrDate && f.arrDate !== f.date ? ' next day' : ''}` : '') });
       if (f.arrDate && f.arrDate !== f.date && f.arrDate === k) out.push({ t, time: f.arr || '', kind: 'flight', text: 'Lands ' + holFlightLine(f) });
       const ci = holCheckin(f); if (ci && ci.date === k) out.push({ t, time: ci.time, kind: 'checkin', text: `Check-in opens · ${holShort(f.no) || 'flight'}` });
     }
@@ -3185,6 +3193,9 @@ function holItemsOn(k, only) {
       if (p.outDate === k) out.push({ t, time: p.outTime || '', kind: 'parking', text: 'Parking pick up · ' + (holShort(p.airport) || holShort(p.company) || 'car park') });
     }
     for (const x of t.transfers || []) if (x.date === k) out.push({ t, time: x.time || '', kind: 'transfer', text: 'Transfer · ' + ([holShort(x.from), holShort(x.to)].filter(Boolean).join(' → ') || holShort(x.company) || 'pick-up') });
+    for (const x of t.cars || []) { const co = holShort(x.company) || 'car hire';
+      if (x.pickDate === k) out.push({ t, time: x.pickTime || '', kind: 'car', text: `Pick up hire car · ${co}${x.pickPlace ? ', ' + holShort(x.pickPlace) : ''}` });
+      if (x.dropDate === k) out.push({ t, time: x.dropTime || '', kind: 'car', text: `Return hire car · ${co}${(x.dropPlace || x.pickPlace) ? ', ' + holShort(x.dropPlace || x.pickPlace) : ''}` }); }
     for (const x of t.excursions || []) if (x.date === k) out.push({ t, time: x.time || '', kind: 'excursion', text: (holShort(x.title) || 'Excursion') + (x.location ? ' · ' + holShort(x.location) : '') });
     for (const p of t.payments || []) if (!p.paid && p.due === k) out.push({ t, time: '', kind: 'pay', text: `${holShort(p.what) || 'Payment'} due · ${holName(t)}` + (holNum(p.amount) != null ? ' · ' + money(holNum(p.amount)) : '') });
   }
@@ -3201,7 +3212,7 @@ function holCheckin(f) {
 /* ---------- money ---------- */
 function holMoney(t) {
   const priced = [...(t.bookings || []).map(b => b.price)].map(holNum).filter(n => n != null);
-  const parts = ['flights', 'hotels', 'cruises', 'parking', 'transfers', 'excursions'].flatMap(k => (t[k] || []).map(x => holNum(x.price))).filter(n => n != null);
+  const parts = ['flights', 'hotels', 'cruises', 'parking', 'transfers', 'cars', 'excursions'].flatMap(k => (t[k] || []).map(x => holNum(x.price))).filter(n => n != null);
   const total = priced.length ? priced.reduce((a, b) => a + b, 0) : parts.reduce((a, b) => a + b, 0);
   const pays = (t.payments || []).map(p => ({ p, n: holNum(p.amount) })).filter(x => x.n != null);
   const owed = pays.filter(x => !x.p.paid).reduce((a, x) => a + x.n, 0), paid = pays.filter(x => x.p.paid).reduce((a, x) => a + x.n, 0);
@@ -3302,16 +3313,18 @@ function holDetail(t) {
   }
   const row = (l, v) => v ? `<div class="hol-kv"><span>${esc(l)}</span><b>${esc(v)}</b></div>` : '';
   const block = (title, list, fn) => list && list.length ? `<h4 class="hol-h">${title}</h4>${list.map(x => `<div class="hol-box">${fn(x)}</div>`).join('')}` : '';
-  h += block('Flights', t.flights, f => `<b>${esc(holFlightLine(f) || 'Flight')}</b>${row('Date', f.date ? calFull(f.date) : '')}${row('Departs', f.dep)}${row('Lands', [f.arr, f.arrDate && f.arrDate !== f.date ? calDay(f.arrDate) : ''].filter(Boolean).join(' '))}${row('Airline', f.airline)}${row('Check-in opens', (c => c ? `${calDay(c.date)} ${c.time}` : '')(holCheckin(f)))}${row('Booked with', f.company)}${row('Booking ref', f.ref)}`);
+  h += block('Flights', t.flights, f => `<b>${esc(holFlightLine(f) || 'Flight')}</b>${row('Date', f.date ? calFull(f.date) : '')}${row('Departs', f.dep)}${row('Lands', [f.arr, f.arrDate && f.arrDate !== f.date ? calDay(f.arrDate) : ''].filter(Boolean).join(' '))}${row('Terminal', f.terminal)}${row('Airline', f.airline)}${row('Seats', f.seats)}${row('Bags', f.bags)}${row('Check-in opens', (c => c ? `${calDay(c.date)} ${c.time}` : '')(holCheckin(f)))}${row('Booked with', f.company)}${row('Booking ref', f.ref)}`);
   h += block('Hotels', t.hotels, x => `<b>${esc(x.name || 'Hotel')}</b>${x.address ? `<a class="hol-map" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([x.name, x.address].filter(Boolean).join(', '))}" target="_blank" rel="noopener">${esc(x.address)}</a>` : ''}${row('Check in', [x.inDate ? calFull(x.inDate) : '', x.inTime ? 'from ' + x.inTime : ''].filter(Boolean).join(' '))}${row('Check out', [x.outDate ? calFull(x.outDate) : '', x.outTime ? 'by ' + x.outTime : ''].filter(Boolean).join(' '))}${row('Board', x.board)}${row('Room', x.room)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Cruise', t.cruises, c => `<b>${esc([c.line, c.ship].filter(Boolean).join(' · ') || 'Cruise')}</b>${row('Cabin', c.cabin)}${row('Booked with', c.company)}${row('Booking ref', c.ref)}${row('Price', holNum(c.price) != null ? money(holNum(c.price)) : '')}
     ${(c.stops || []).length ? `<table class="hol-stops"><thead><tr><th>Date</th><th>Port</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${c.stops.map((s, i) => `<tr><td>${esc(s.date ? calDay(s.date) : '')}</td><td>${esc(s.port || '')}${stopLabel(c, i) ? ` <small class="muted">${stopLabel(c, i)}</small>` : ''}</td><td>${esc(s.arrive || '')}</td><td>${esc(s.depart || '')}</td></tr>`).join('')}</tbody></table>` : ''}`);
   h += block('Parking', t.parking, p => `<b>${esc([p.company, p.airport].filter(Boolean).join(' · ') || 'Parking')}</b>${row('Type', p.type)}${row('Drop off', [p.inDate ? calFull(p.inDate) : '', p.inTime].filter(Boolean).join(' '))}${row('Pick up', [p.outDate ? calFull(p.outDate) : '', p.outTime].filter(Boolean).join(' '))}${row('Booking ref', p.ref)}${row('Price', holNum(p.price) != null ? money(holNum(p.price)) : '')}`);
   h += block('Transfers', t.transfers, x => `<b>${esc([x.from, x.to].filter(Boolean).join(' → ') || x.company || 'Transfer')}</b>${row('Pick-up', [x.date ? calFull(x.date) : '', x.time].filter(Boolean).join(' '))}${row('Type', x.type)}${row('Company', x.company)}${row('Booking ref', x.ref)}${x.contact ? (/^\+?[\d\s()-]{6,}$/.test(x.contact) ? `<div class="hol-kv"><span>Phone</span><b><a href="tel:${esc(x.contact.replace(/[^\d+]/g, ''))}">${esc(x.contact)}</a></b></div>` : row('Contact', x.contact)) : ''}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
+  h += block('Car hire', t.cars, x => `<b>${esc([x.company, x.car].filter(Boolean).join(' · ') || 'Car hire')}</b>${row('Pick up', [x.pickDate ? calFull(x.pickDate) : '', x.pickTime, x.pickPlace].filter(Boolean).join(' '))}${row('Drop off', [x.dropDate ? calFull(x.dropDate) : '', x.dropTime, x.dropPlace].filter(Boolean).join(' '))}${row('Fuel', x.fuel)}${row('Excess', holNum(x.excess) != null ? money(holNum(x.excess)) : '')}${row('Booking ref', x.ref)}${x.contact ? (/^\+?[\d\s()-]{6,}$/.test(x.contact) ? `<div class="hol-kv"><span>Phone</span><b><a href="tel:${esc(x.contact.replace(/[^\d+]/g, ''))}">${esc(x.contact)}</a></b></div>` : row('Contact', x.contact)) : ''}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Excursions', t.excursions, x => `<b>${esc(x.title || 'Excursion')}</b>${row('When', [x.date ? calFull(x.date) : '', x.time].filter(Boolean).join(' '))}${row('Where', x.location)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Booked with', t.bookings, b => `<b>${esc(b.company || 'Company')}</b>${row('Covers', b.covers)}${row('Booking ref', b.ref)}${row('Price', holNum(b.price) != null ? money(holNum(b.price)) : '')}${row('Contact', b.contact)}`);
   if (t.notes) h += `<h4 class="hol-h">Notes</h4><p class="hol-notes">${esc(t.notes)}</p>`;
-  h += `<div class="hol-acts"><button type="button" class="btn primary" data-act="hol-edit" data-id="${esc(t.id)}">Edit holiday</button><button type="button" class="btn ghost danger" data-act="hol-del" data-id="${esc(t.id)}">Delete</button></div>`;
+  h += `<h4 class="hol-h">Booking documents</h4>${G.viewer ? rowFiles('hol|' + t.id, t.files) || '<p class="muted">None attached.</p>' : filesHtml('hol|' + t.id, t.files)}`;
+  h += `<div class="hol-acts"><button type="button" class="btn primary" data-act="hol-edit" data-id="${esc(t.id)}">Edit holiday</button>${sp ? `<button type="button" class="btn" data-act="itin-open" data-id="${esc(t.id)}">Print itinerary</button>` : ''}<button type="button" class="btn ghost danger" data-act="hol-del" data-id="${esc(t.id)}">Delete</button></div>`;
   return `<div class="hol-d">${h}</div>`;
 }
 function holDrawer() { // called by viewCalendar: the open holiday, if any
@@ -3328,13 +3341,137 @@ function holOpen(id) {
   if (route() !== 'calendar') location.hash = '#calendar'; else render();
 }
 
+/* ---------- printable itinerary: a preview over the page with its options, printed (or saved as PDF) with the browser's Print.
+   Only sections that have something in them are offered, empty columns are left out, and free days in a row
+   at the same place are joined into one line. ---------- */
+const ITIN = { id: null, o: null };
+const ITIN_KEY = 'household-finances-itin';
+const itinD = iso => { const d = parseISO(iso); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
+const itinDay = iso => `${calWk(parseISO(iso))} ${itinD(iso)}`;
+function holPlace(h) { // a town from a hotel's address (the first part after the street without numbers), else the hotel's name
+  const parts = String(h.address || '').split(',').map(s => s.trim()).filter(Boolean), town = parts.length > 1 ? parts.slice(1).find(p => !/\d/.test(p)) : '';
+  return (town || (parts.length === 1 && !/\d/.test(parts[0]) ? parts[0] : '') || holShort(h.name)).slice(0, 40);
+}
+function holWhere(t, k) { // where you are on day k, for the itinerary's Location column
+  for (const c of t.cruises || []) { const st = c.stops || [], i = st.findIndex(s => s.date === k); if (i >= 0) { const lab = stopLabel(c, i), port = holShort(st[i].port); return !port || /^at sea$/i.test(port) ? 'At sea' + (c.ship ? ' · ' + holShort(c.ship) : '') : port + (lab ? ` (${lab})` : ''); } }
+  const fl = (t.flights || []).filter(f => f.date === k), inn = (t.hotels || []).find(h => h.inDate === k);
+  if (inn) return holPlace(inn);
+  if (fl.length) { const f = fl[fl.length - 1]; return [holShort(fl[0].from), holShort(f.to)].filter(Boolean).join(' → '); }
+  const land = (t.flights || []).find(f => f.arrDate === k); if (land && holShort(land.to)) return holShort(land.to);
+  const stay = (t.hotels || []).find(h => h.inDate && h.outDate && h.inDate <= k && k < h.outDate); if (stay) return holPlace(stay);
+  for (const c of t.cruises || []) { const st = (c.stops || []).filter(s => s.date).map(s => s.date).sort(); if (st.length && k > st[0] && k < st[st.length - 1]) return 'At sea' + (c.ship ? ' · ' + holShort(c.ship) : ''); }
+  return holShort(t.dest);
+}
+function itinSections(t) { // [key, title] of the sections this holiday has something for
+  const has = k => (t[k] || []).length, out = [];
+  if (has('flights') || has('transfers')) out.push(['flights', has('flights') && has('transfers') ? 'Flights & transfers' : has('flights') ? 'Flights' : 'Transfers']);
+  if (has('hotels')) out.push(['hotels', 'Accommodation']);
+  if (has('cruises')) out.push(['cruises', 'Cruise']);
+  if (has('cars') || has('parking')) out.push(['cars', has('cars') && has('parking') ? 'Car hire & parking' : has('cars') ? 'Car hire' : 'Parking']);
+  if (has('excursions')) out.push(['excursions', 'Excursions']);
+  if (holSpan(t)) out.push(['days', 'Day-by-day itinerary']);
+  if (has('payments')) out.push(['payments', 'Payments']);
+  if (has('bookings') || (t.transfers || []).some(x => x.contact) || (t.cars || []).some(x => x.contact)) out.push(['contacts', 'Booking refs & contacts']);
+  if (holShort(t.notes)) out.push(['notes', 'Notes']);
+  return out;
+}
+function itinOpts(t) { // payments are only ticked when something is still to pay; other choices are remembered on this device
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(ITIN_KEY) || '{}') || {}; } catch {}
+  const secs = {}; for (const [k] of itinSections(t)) secs[k] = k === 'payments' ? holMoney(t).owed > 0 : !(saved.off || []).includes(k);
+  return { secs, prices: !!saved.prices, refs: saved.refs !== false, join: saved.join !== false };
+}
+function itinHtml(t) {
+  const o = ITIN.o, sp = holSpan(t), m = holMoney(t), on = k => o.secs[k];
+  const pr = v => o.prices && holNum(v) != null ? money(holNum(v)) : '', ref = v => o.refs && holShort(v) ? 'Ref ' + esc(holShort(v)) : '';
+  const tbl = (head, rows) => rows.length ? `<table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+  const lines = (...a) => a.filter(Boolean).map((x, i) => i ? `<small>${x}</small>` : `<b>${x}</b>`).join('');
+  const e = v => esc(holShort(v)), byDate = (a, k) => (a || []).slice().sort((x, y) => (x[k] || '9').localeCompare(y[k] || '9'));
+  const tidy = (head, rows) => { const keep = head.map((_, i) => i === 0 || rows.some(r => r[i])); return tbl(head.filter((_, i) => keep[i]), rows.map(r => r.filter((_, i) => keep[i]))); };
+  const route = x => e([holShort(x.from), holShort(x.to)].filter(Boolean).join(' → '));
+  const body = {
+    flights: () => {
+      let h = tidy(['Date', 'Flight', 'Route', 'Times', 'Details'], byDate(t.flights, 'date').map(f => { const ci = holCheckin(f);
+        return [f.date ? esc(itinDay(f.date)) : '', lines(e(f.no), e(f.airline)), route(f),
+          lines(esc([f.dep && 'Departs ' + f.dep, f.arr && 'lands ' + f.arr + (f.arrDate && f.arrDate !== f.date ? ' (+1 day)' : '')].filter(Boolean).join(', ')), f.terminal ? 'Terminal ' + e(f.terminal) : '', ci ? `Check-in opens ${esc(calDay(ci.date))} ${ci.time}` : ''),
+          lines(ref(f.ref), f.seats ? 'Seats ' + e(f.seats) : '', f.bags ? 'Bags ' + e(f.bags) : '')]; }));
+      if ((t.transfers || []).length) h += ((t.flights || []).length ? '<h3>Transfers</h3>' : '') + tidy(['Date', 'Pick-up', 'From → to', 'Company', 'Details'], byDate(t.transfers, 'date').map(x =>
+        [x.date ? esc(itinDay(x.date)) : '', e(x.time), route(x), lines(e(x.company), e(x.type)), lines(ref(x.ref), e(x.contact), esc(pr(x.price)))]));
+      return h;
+    },
+    hotels: () => tidy(['Check-in – check-out', 'Property', 'Address', 'Details'], byDate(t.hotels, 'inDate').map(x =>
+      [esc([x.inDate && itinD(x.inDate), x.outDate && itinD(x.outDate)].filter(Boolean).join(' – ')) + (x.inDate && x.outDate ? `<small>${(n => n + (n === 1 ? ' night' : ' nights'))(holNights({ start: x.inDate, end: x.outDate }))}</small>` : ''),
+       lines(e(x.name), e(x.board), e(x.room)), e(x.address), lines(ref(x.ref), x.inTime ? 'Check in from ' + e(x.inTime) : '', x.outTime ? 'Check out by ' + e(x.outTime) : '', esc(pr(x.price)))])),
+    cruises: () => (t.cruises || []).map(c => `<div class="itin-kv">${[['Ship', [c.ship, c.line].filter(Boolean).join(' · ')], ['Cabin', c.cabin], ['Booking ref', o.refs ? c.ref : ''], ['Price', pr(c.price)]].filter(x => x[1]).map(([a, b]) => `<span><i>${esc(a)}</i>${esc(b)}</span>`).join('')}</div>`
+      + tidy(['Date', 'Port', 'Arrives', 'Departs'], (c.stops || []).map((s, i) => [s.date ? esc(itinDay(s.date)) : '', e(s.port) + (stopLabel(c, i) ? ` <small>${stopLabel(c, i)}</small>` : ''), i === 0 ? '' : e(s.arrive), i === c.stops.length - 1 ? '' : e(s.depart)]))).join(''),
+    cars: () => tidy(['What', 'When', 'Where', 'Details'], [
+      ...byDate(t.cars, 'pickDate').map(x => [lines('Car hire', e(x.company), e(x.car)), lines(x.pickDate ? esc('Pick up ' + itinDay(x.pickDate) + (x.pickTime ? ' ' + x.pickTime : '')) : '', x.dropDate ? esc('Return ' + itinDay(x.dropDate) + (x.dropTime ? ' ' + x.dropTime : '')) : ''),
+        lines(e(x.pickPlace), x.dropPlace && x.dropPlace !== x.pickPlace ? 'Return to ' + e(x.dropPlace) : ''), lines(ref(x.ref), x.fuel ? 'Fuel: ' + e(x.fuel) : '', holNum(x.excess) != null ? 'Excess ' + esc(money(holNum(x.excess))) : '', e(x.contact), esc(pr(x.price)))]),
+      ...byDate(t.parking, 'inDate').map(x => [lines('Parking', e(x.company), e(x.type)), lines(x.inDate ? esc('Drop off ' + itinDay(x.inDate) + (x.inTime ? ' ' + x.inTime : '')) : '', x.outDate ? esc('Pick up ' + itinDay(x.outDate) + (x.outTime ? ' ' + x.outTime : '')) : ''), e(x.airport), lines(ref(x.ref), esc(pr(x.price)))])]),
+    excursions: () => tidy(['Date', 'What', 'Meeting point', 'Details'], byDate(t.excursions, 'date').map(x => [x.date ? esc(itinDay(x.date)) + (x.time ? `<small>${e(x.time)}</small>` : '') : '', e(x.title), e(x.location), lines(e(x.company), ref(x.ref), esc(pr(x.price)))])),
+    days: () => {
+      const rows = [], ds = [...new Set([...(t.parking || []).map(p => p.inDate), ...(t.transfers || []).map(x => x.date)].filter(d => d && d < sp.start))].sort();
+      for (let k = sp.start, n = 0; k <= sp.end && n < 120; k = addDays(k, 1), n++) ds.push(k);
+      for (const d of ds) {
+        const it = holItemsOn(d, t).filter(x => x.kind !== 'pay' && x.kind !== 'checkin').map(x => ({ x, s: x.time || (/^Check in/.test(x.text) ? '23:59' : '00:00') })).sort((a, b) => a.s.localeCompare(b.s)).map(a => a.x), where = holWhere(t, d), last = rows[rows.length - 1];
+        if (!it.length && o.join && last && last.free && last.where === where) { last.to = d; continue; }
+        rows.push({ from: d, to: d, where, free: !it.length, html: it.map(x => `<div>${x.time ? `<b>${esc(x.time)}</b> ` : ''}${esc(x.text)}</div>`).join('') });
+      }
+      return tbl(['Date', 'Location', 'Plan'], rows.map(r => [esc(itinDay(r.from)) + (r.to !== r.from ? `<small>to ${esc(itinDay(r.to))}</small>` : ''), esc(r.where), r.free ? `<span class="itin-free">${r.to !== r.from ? 'Free days' : 'Free day'}</span>` : r.html]));
+    },
+    payments: () => tidy(['Due', 'What', 'Pay to', 'Amount', 'Status'], byDate(t.payments, 'due').map(p => [p.due ? esc(itinD(p.due)) : '', e(p.what), e(p.company), holNum(p.amount) != null ? esc(money(holNum(p.amount))) : '', p.paid ? 'Paid' : '<b>To pay</b>']))
+      + (m.hasPays ? `<p class="itin-sum">Paid ${esc(money(m.paid))} · still to pay <b>${esc(money(m.owed))}</b></p>` : ''),
+    contacts: () => tidy(['Company', 'For', 'Booking ref', 'Phone or website'], [
+      ...(t.bookings || []).map(b => [e(b.company), e(b.covers), o.refs ? e(b.ref) : '', e(b.contact)]),
+      ...(t.transfers || []).filter(x => x.contact).map(x => [e(x.company || 'Transfer'), 'Transfer' + (x.date ? ' ' + esc(itinD(x.date)) : ''), o.refs ? e(x.ref) : '', e(x.contact)]),
+      ...(t.cars || []).filter(x => x.contact).map(x => [e(x.company || 'Car hire'), 'Car hire', o.refs ? e(x.ref) : '', e(x.contact)])]),
+    notes: () => `<p class="itin-notes">${esc(t.notes)}</p>`
+  };
+  const secs = itinSections(t).filter(([k]) => on(k));
+  const places = [...new Set([...(t.hotels || []).map(holPlace), ...(t.cruises || []).flatMap(c => (c.stops || []).map(s => holShort(s.port)).filter(p => p && !/^at sea$/i.test(p)))].filter(Boolean))]
+    .filter((p, i, a) => !a.slice(0, i).some(q => p.toLowerCase().includes(q.toLowerCase()))); // 'Philadelphia Airport' after 'Philadelphia' adds nothing
+  const ship = (t.cruises || []).map(c => [c.ship, c.line].filter(Boolean).join(' · ')).filter(Boolean)[0];
+  const who = holTravellers(t).map(x => x.name).join(', ');
+  const tiles = [['Trip dates', sp ? `${itinD(sp.start)} – ${itinD(sp.end)}` : '', sp ? `${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}` : ''], ['Destinations', holShort(t.dest) || places.slice(0, 5).join(' • '), ''],
+    ['Cruise ship', ship, ''], ['Travellers', who, '']].filter(x => x[1]);
+  return `<div class="itin-page">
+    <header class="itin-band"><h1>${esc(holName(t).toUpperCase())}</h1><p>${esc(['Travel itinerary', sp && `${itinD(sp.start)} – ${itinD(sp.end)}`, ship || holShort(t.dest)].filter(Boolean).join('  |  '))}</p></header>
+    ${tiles.length ? `<div class="itin-tiles">${tiles.map(([a, b, c]) => `<div><i>${esc(a)}</i><b>${esc(b)}</b>${c ? `<small>${esc(c)}</small>` : ''}</div>`).join('')}</div>` : ''}
+    ${secs.map(([k, title], i) => `<section class="itin-sec itin-${k}"><h2><span>${i + 1}.</span> ${esc(title)}</h2>${body[k]()}</section>`).join('')}
+    <footer class="itin-foot">Printed ${esc(itinD(todayISO()))}. Check times and booking details with each company before you travel.</footer></div>`;
+}
+function itinPaint() {
+  const t = holTrips().find(x => x.id === ITIN.id), box = $('#itin'); if (!t || !box) return;
+  const o = ITIN.o;
+  box.querySelector('.itin-opts').innerHTML = `<div class="itin-opt-h"><b>Print itinerary</b><span>Only sections with something in them are listed. Untick anything you don't need on paper.</span></div>
+    <div class="itin-chks">${itinSections(t).map(([k, title]) => `<label class="check-row"><input type="checkbox" data-itin-sec="${k}"${o.secs[k] ? ' checked' : ''}> ${esc(title)}</label>`).join('')}</div>
+    <div class="itin-chks">${[['refs', 'Booking refs'], ['prices', 'Prices'], ['join', 'Join free days in a row']].map(([k, l]) => `<label class="check-row"><input type="checkbox" data-itin-o="${k}"${o[k] ? ' checked' : ''}> ${l}</label>`).join('')}</div>
+    <div class="itin-btns"><button type="button" class="btn primary" data-act="itin-print">Print or save as PDF</button><button type="button" class="btn" data-act="itin-close">Close</button></div>`;
+  box.querySelector('.itin-paper').innerHTML = itinHtml(t);
+}
+function itinOpen(id) {
+  const t = holTrips().find(x => x.id === id); if (!t) return;
+  ITIN.id = id; ITIN.o = itinOpts(t);
+  let box = $('#itin');
+  if (!box) { box = document.createElement('div'); box.id = 'itin'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Print itinerary'); box.innerHTML = '<div class="itin-opts"></div><div class="itin-paper"></div>'; document.body.appendChild(box); }
+  box.hidden = false; box.scrollTop = 0; document.body.classList.add('itin-on'); itinPaint(); box.querySelector('[data-act="itin-print"]').focus();
+}
+function itinClose() { const b = $('#itin'); if (b) b.hidden = true; document.body.classList.remove('itin-on'); ITIN.id = null; }
+function itinSave() { const o = ITIN.o; try { localStorage.setItem(ITIN_KEY, JSON.stringify({ off: Object.keys(o.secs).filter(k => !o.secs[k] && k !== 'payments'), prices: o.prices, refs: o.refs, join: o.join })); } catch {} }
+document.addEventListener('change', e => { const el = e.target; if (!el.closest || !el.closest('#itin') || !ITIN.o) return;
+  if (el.dataset.itinSec) ITIN.o.secs[el.dataset.itinSec] = el.checked; else if (el.dataset.itinO) ITIN.o[el.dataset.itinO] = el.checked; else return;
+  itinSave(); const t = holTrips().find(x => x.id === ITIN.id); if (t) $('#itin .itin-paper').innerHTML = itinHtml(t); });
+document.addEventListener('click', e => { const el = e.target.closest('[data-act^="itin-"]'); if (!el) return;
+  if (el.dataset.act === 'itin-open') itinOpen(el.dataset.id); else if (el.dataset.act === 'itin-close') itinClose();
+  else if (el.dataset.act === 'itin-print') { const t = holTrips().find(x => x.id === ITIN.id), was = document.title; if (t) document.title = holName(t) + ' itinerary'; window.print(); document.title = was; } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('itin-on')) { e.stopImmediatePropagation(); itinClose(); } }, true);
+
 /* ---------- the form ---------- */
-function holBlank() { return { id: null, name: '', dest: '', colour: holNextColour(), who: [], start: '', end: '', notes: '', bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], excursions: [], payments: [] }; }
+function holBlank() { return { id: null, name: '', dest: '', colour: holNextColour(), who: [], start: '', end: '', notes: '', bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], cars: [], excursions: [], payments: [] }; }
 function holNextColour() { const used = holTrips().map(t => +t.colour || 0); for (let i = 0; i < HOL_COLS.length; i++) if (!used.includes(i)) return i; return holTrips().length % HOL_COLS.length; }
 function holCopy(t) { const f = JSON.parse(JSON.stringify(t)); for (const k of HOL_LISTS) f[k] = Array.isArray(f[k]) ? f[k] : []; f.who = Array.isArray(f.who) ? f.who : []; return f; }
 function holNewForm() { HOL.form = holBlank(); holPaintForm(true); openSheet('hol-sheet'); }
 function holEditForm(id) { const t = holTrips().find(x => x.id === id); if (!t) return; HOL.form = holCopy(t); holPaintForm(false); openSheet('hol-sheet'); }
-const HOL_CO = ['TUI', 'Jet2holidays', 'Jet2', 'easyJet holidays', 'easyJet', 'Ryanair', 'British Airways', 'British Airways Holidays', 'Virgin Atlantic', 'Virgin Holidays', 'loveholidays', 'On the Beach', 'lastminute.com', 'Expedia', 'Booking.com', 'Hotels.com', 'Airbnb', 'Trip.com', 'Kuoni', 'Hays Travel', 'Trailfinders', 'P&O Cruises', 'Royal Caribbean', 'MSC Cruises', 'Celebrity Cruises', 'Princess Cruises', 'Cunard', 'Norwegian Cruise Line', 'Virgin Voyages', 'Marella Cruises', 'Fred. Olsen', 'Holiday Extras', 'APH', 'Purple Parking', 'Airparks', 'Holiday Taxis', 'Hoppa', 'Suntransfers', 'Welcome Pickups', 'Viator', 'GetYourGuide', 'Klook'];
+const HOL_CO = ['TUI', 'Jet2holidays', 'Jet2', 'easyJet holidays', 'easyJet', 'Ryanair', 'British Airways', 'British Airways Holidays', 'Virgin Atlantic', 'Virgin Holidays', 'loveholidays', 'On the Beach', 'lastminute.com', 'Expedia', 'Booking.com', 'Hotels.com', 'Airbnb', 'Trip.com', 'Kuoni', 'Hays Travel', 'Trailfinders', 'P&O Cruises', 'Royal Caribbean', 'MSC Cruises', 'Celebrity Cruises', 'Princess Cruises', 'Cunard', 'Norwegian Cruise Line', 'Virgin Voyages', 'Marella Cruises', 'Fred. Olsen', 'Holiday Extras', 'APH', 'Purple Parking', 'Airparks', 'Holiday Taxis', 'Hoppa', 'Suntransfers', 'Welcome Pickups', 'Hertz', 'Avis', 'Europcar', 'Enterprise', 'Sixt', 'Goldcar', 'Rentalcars.com', 'Viator', 'GetYourGuide', 'Klook'];
 function holField(sec, i, j, [k, label, type, opts], row) {
   const path = j == null ? `${sec}.${i}.${k}` : `${sec}.${i}.stops.${j}.${k}`, id = 'hf-' + path.replace(/\./g, '-'), v = row[k] == null ? '' : row[k];
   if (type === 'check') return `<label class="check-row hol-chk"><input type="checkbox" id="${id}" data-f="${path}"${v ? ' checked' : ''}> ${esc(label)}</label>`;
@@ -3416,7 +3553,7 @@ function holClean(src) {
 }
 // adds what was read to the form: blank fields are filled, rows that are already there (same flight, hotel…) are completed, not doubled
 const HOL_KEY = { bookings: r => (r.company + '|' + r.ref).toLowerCase(), flights: r => (r.no + '|' + r.date).replace(/\s/g, '').toLowerCase(), hotels: r => (r.name || '').toLowerCase().replace(/^the\s+|\W/g, ''), cruises: r => (r.ship || r.line || '').toLowerCase(),
-  parking: r => (r.inDate + '|' + (r.company || '')).toLowerCase(), transfers: r => (r.date + '|' + (r.from || '') + '|' + (r.to || '')).toLowerCase(), excursions: r => (r.date + '|' + (r.title || '')).toLowerCase(), payments: r => (r.what + '|' + r.due + '|' + r.amount).toLowerCase() };
+  parking: r => (r.inDate + '|' + (r.company || '')).toLowerCase(), transfers: r => (r.date + '|' + (r.from || '') + '|' + (r.to || '')).toLowerCase(), cars: r => (r.pickDate + '|' + (r.company || '')).toLowerCase(), excursions: r => (r.date + '|' + (r.title || '')).toLowerCase(), payments: r => (r.what + '|' + r.due + '|' + r.amount).toLowerCase() };
 function holMerge(src) {
   const f = HOL.form, p = holClean(src), n = {};
   for (const k of ['name', 'dest', 'start', 'end']) if (!f[k] && p[k]) f[k] = p[k];
@@ -3431,7 +3568,7 @@ function holMerge(src) {
 }
 function holReadMsg(t, bad) { const el = $('#hol-read-msg'); if (!el) return; el.textContent = t; el.hidden = !t; el.className = 'hol-read-msg' + (bad ? ' bad' : ''); }
 function holFoundText(n) {
-  const names = { flights: ['flight', 'flights'], hotels: ['hotel', 'hotels'], cruises: ['cruise', 'cruises'], parking: ['parking booking', 'parking bookings'], transfers: ['transfer', 'transfers'], excursions: ['excursion', 'excursions'], payments: ['payment', 'payments'], bookings: ['company', 'companies'] };
+  const names = { flights: ['flight', 'flights'], hotels: ['hotel', 'hotels'], cruises: ['cruise', 'cruises'], parking: ['parking booking', 'parking bookings'], transfers: ['transfer', 'transfers'], cars: ['car hire', 'car hires'], excursions: ['excursion', 'excursions'], payments: ['payment', 'payments'], bookings: ['company', 'companies'] };
   const l = Object.entries(n).filter(([, v]) => v).map(([k, v]) => `${v} ${names[k][v === 1 ? 0 : 1]}`);
   return l.length ? `Added ${l.join(', ')}. Check them below and fill any gaps before saving.` : 'Nothing new found to add. Fill it in below, or try Claude for a better read.';
 }
@@ -3462,11 +3599,12 @@ async function holReadFiles(files) {
 const HOL_PROMPT = `Please read the holiday booking I've attached (email, PDF or screenshot) and reply with only a JSON object, no other text, in exactly this shape. Leave out anything that isn't in the booking. Dates as YYYY-MM-DD, times as HH:MM (24-hour, local time), prices as plain numbers in pounds. Don't include passenger names, passport or card numbers, or anyone's home address.
 {"name":"short holiday name","dest":"destination",
 "bookings":[{"company":"","covers":"Package (flights and hotel) | Flights | Hotel | Cruise | Parking | Excursions | Car hire | Transfers | Travel insurance | Other","ref":"","price":0,"contact":"phone or website"}],
-"flights":[{"date":"","no":"","from":"airport","to":"airport","dep":"","arr":"","arrDate":"only if it lands on a later day","airline":"","company":"","ref":""}],
+"flights":[{"date":"","no":"","from":"airport","to":"airport","dep":"","arr":"","arrDate":"only if it lands on a later day","terminal":"","airline":"","seats":"","bags":"e.g. 1 x 23kg hold, cabin bag","company":"","ref":""}],
 "hotels":[{"name":"","address":"","inDate":"","inTime":"","outDate":"","outTime":"","board":"Room only | Self catering | Bed and breakfast | Half board | Full board | All inclusive","room":"","company":"","ref":"","price":0}],
 "cruises":[{"line":"","ship":"","cabin":"","company":"","ref":"","price":0,"stops":[{"date":"","port":"port, or At sea","arrive":"","depart":""}]}],
 "parking":[{"company":"","airport":"","type":"Meet and greet | Park and ride | On airport | Off airport | Valet","inDate":"","inTime":"","outDate":"","outTime":"","ref":"","price":0}],
 "transfers":[{"date":"","time":"pick-up time","from":"","to":"","type":"Private | Shared shuttle | Taxi | Hotel shuttle | Coach | Train or bus","company":"","ref":"","contact":"phone number","price":0}],
+"cars":[{"company":"","car":"car group or model","pickPlace":"","pickDate":"","pickTime":"","dropPlace":"","dropDate":"","dropTime":"","fuel":"Full to full | Full to empty | Same to same | Pre-purchase","excess":0,"ref":"","contact":"phone","price":0}],
 "excursions":[{"date":"","time":"","title":"","location":"meeting point","company":"","ref":"","price":0}],
 "payments":[{"what":"Deposit, Balance, Instalment…","company":"","amount":0,"due":"","paid":true}]}`;
 function holReadJson(text) {
@@ -3481,7 +3619,8 @@ function holReadJson(text) {
 async function holSaveForm() {
   if (HOL.saving) return; const err = $('#hol-err');
   const f = HOL.form, c = holClean(f);
-  const t = Object.assign(c, { id: f.id || holId('hol'), colour: +f.colour || 0, who: (f.who || []).slice(0, 10) });
+  const old = f.id && holTrips().find(x => x.id === f.id);
+  const t = Object.assign(c, { id: f.id || holId('hol'), colour: +f.colour || 0, who: (f.who || []).slice(0, 10) }, old && old.files && old.files.length ? { files: old.files } : {});
   if (!t.name) t.name = t.dest || (t.flights[0] && t.flights[0].to) || (t.hotels[0] && t.hotels[0].name) || 'Holiday';
   const sp = holSpan(t);
   if (!sp) { err.textContent = 'Add the first day, or a flight, hotel or cruise date, so it can go on the calendar.'; err.hidden = false; return; }
