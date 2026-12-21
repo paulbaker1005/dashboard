@@ -774,6 +774,14 @@ button.cal-tag{cursor:pointer;min-height:36px;background:var(--surface);color:va
 .hol-bar.s{margin-left:0;width:calc(100% + 5px);border-radius:6px 0 0 6px;box-shadow:inset 3px 0 0 var(--hc)}.hol-bar.e{margin-right:0;width:calc(100% + 5px);border-radius:0 6px 6px 0}.hol-bar.s.e{width:100%;border-radius:6px}
 .cal-cell:nth-child(7n) .hol-bar:not(.e){width:calc(100% + 5px);margin-right:0}
 .hol-ev{box-shadow:inset 3px 0 0 var(--hc)}
+/* birthdays (bd-*): group colours reuse hc3 Family, hc2 Friends, hc6 Work, hc4 Other */
+.bd-ev{box-shadow:inset 3px 0 0 var(--hc)}.bd-ic{vertical-align:-1px;flex:none}
+.bd-rows{display:flex;flex-direction:column;gap:8px}
+.bd-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.bd-main{display:flex;gap:10px;flex:1;min-width:0;text-align:left;border:0;background:none;padding:0;font:inherit;color:var(--fg);cursor:pointer}
+.bd-main i{flex:0 0 6px;border-radius:4px;background:var(--hc)}.bd-main>span{display:flex;flex-direction:column;gap:2px;min-width:0}.bd-main small{font-size:12px;color:var(--muted)}
+.bd-today{color:var(--accent)}.bd-copy{flex:none}.bd-filter{margin-bottom:10px}
+.bd-dob{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.6fr) minmax(0,1fr);gap:8px}
 .panel-h .btn{margin-left:auto}
 .hol-cards{display:flex;flex-direction:column;gap:8px}
 .hol-card{display:flex;gap:10px;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--fg);font:inherit;cursor:pointer}
@@ -1380,6 +1388,29 @@ body.itin-on{overflow:hidden}
   </form>
 </div>
 
+<!-- Calendar: add or change a birthday (bdFill in app.js) -->
+<div class="sheet-back" id="bd-sheet" hidden>
+  <form class="sheet" id="bd-form" autocomplete="off" novalidate>
+    <h3 id="bd-title-h">Add birthday</h3>
+    <div class="field"><label for="bd-name">Name</label><input id="bd-name" maxlength="60" placeholder="e.g. Grandma Jean"></div>
+    <div class="field"><span class="flab">Date of birth</span><div class="bd-dob"><select id="bd-day" aria-label="Day"></select><select id="bd-month" aria-label="Month"></select><input id="bd-year" type="number" inputmode="numeric" min="1900" max="2100" placeholder="Year" aria-label="Year (leave blank if not known)"></div><small class="muted">Leave the year blank if you don't know it: the birthday still shows, just without the age.</small></div>
+    <div class="row2">
+      <div class="field"><label for="bd-group">Group</label><select id="bd-group"></select></div>
+      <div class="field"><label for="bd-rel">Relationship</label><input id="bd-rel" maxlength="40" placeholder="e.g. Mum, nephew"></div>
+    </div>
+    <div class="field"><label for="bd-address">Address</label><textarea id="bd-address" rows="3" maxlength="300" placeholder="For posting a card (optional)"></textarea></div>
+    <div class="field"><label for="bd-alert">Alert</label><select id="bd-alert"></select></div>
+    <label class="check-row" id="bd-phone-row"><input type="checkbox" id="bd-phone"> Send to phones too (name, age and date only)</label>
+    <p class="cal-sum" id="bd-sum"></p>
+    <p class="cal-err" id="bd-err" role="alert" hidden></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn ghost danger" id="bd-del" data-act="bd-del" style="margin-right:auto">Delete</button>
+      <button type="button" class="btn" data-act="close-sheet">Cancel</button>
+      <button type="submit" class="btn primary" id="bd-save">Save</button>
+    </div>
+  </form>
+</div>
+
 <!-- Calendar: add or change a holiday (built by holPaintForm in app.js) -->
 <div class="sheet-back" id="hol-sheet" hidden>
   <form class="sheet hol-sheet" id="hol-form" autocomplete="off" novalidate>
@@ -1428,6 +1459,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-21e"></script>
+<script src="app.js?v=2026-12-21f"></script>
 </body>
 </html>

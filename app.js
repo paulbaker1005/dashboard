@@ -263,7 +263,7 @@ async function putSibling(name, text) { // saves a file beside the data file, in
 }
 // The phone alerts (morning job, due_alerts.py) read due-list.json: label, date and lead time of the reminders worth an alert.
 // Left out on purpose: NHBC warranty, EPC, appliance warranties and house maintenance jobs. Dates only; no amounts or numbers.
-const ALERT_RIDS = /^(pol:|veh:|mort:|energy:|id:|sav:|note:|home:boiler$|hol:(pp|pay|ci):)/; // hol: holidays (passport problem, balance to pay, check-in opens)
+const ALERT_RIDS = /^(pol:|veh:|mort:|energy:|id:|sav:|note:|home:boiler$|hol:(pp|pay|ci):|bd:)/; // hol: holidays (passport problem, balance to pay, check-in opens); bd: birthdays with the phone alert on
 async function saveDueList() {
   if (S.mode !== 'graph' || G.viewer || !G.parent || !S.loadedFin) return;
   try { // never let this get in the way of saving your data
@@ -701,6 +701,7 @@ function renewals() {
   if (dd.length) { const date = dd[dd.length - 1]; out.push({ rid: 'docs', label: `${dd.length} document${dd.length === 1 ? '' : 's'} can be deleted`, detail: 'Keep-until date passed', date, days: daysUntil(date), lead: 0, kind: 'docs', tag: 'review' }); }
   try { out.push(...calDue()); } catch {} // family calendar events with an alert set
   try { out.push(...holDue()); } catch {} // holidays (holiday.js): passports, balances to pay, flight check-in
+  try { out.push(...bdDue()); } catch {} // birthdays with an alert set
   out.forEach(r => { if (r.lead == null) r.lead = DUE_LEAD[r.kind] || DUE_LEAD.other; }); // a mortgage rate ending shows 100 days ahead
   return out.sort((a, b) => (b.tone === 'bad') - (a.tone === 'bad') || a.days - b.days); // a passport alert comes first, whatever its date
 }
@@ -722,6 +723,7 @@ const idPeople = ins => {
 function dueAction(r) {
   if (r.kind === 'cal') return `data-act="cal-open" data-id="${esc(r.calId)}"`;
   if (r.kind === 'hol') return `data-act="hol-open" data-id="${esc(r.tripId)}"`;
+  if (r.kind === 'bd') return `data-act="bd-open" data-id="${esc(r.bdId)}"`;
   if (r.kind === 'docs') return 'data-act="go" data-r="documents"';
   if (r.kind === 'id') return 'data-act="go" data-r="insurance"';
   if (r.kind === 'nhbc' || r.kind === 'house') return `data-act="go-pick" data-r="property" data-p="property" data-k="${r.kind === 'nhbc' ? 'facts' : 'log'}"`;
@@ -2972,9 +2974,9 @@ function calEvBtn(e) {
 function calUpcoming(days, compact) {
   const t = todayISO(); let h = '';
   for (let i = 0; i < days; i++) {
-    const k = addDays(t, i), ev = calOn(k), bh = calBH(k), hi = holItemsOn(k); if (!ev.length && !bh && !hi.length) continue;
+    const k = addDays(t, i), ev = calOn(k), bh = calBH(k), hi = holItemsOn(k), bd = bdOn(k); if (!ev.length && !bh && !hi.length && !bd.length) continue;
     h += `<div class="cal-up-d${calOff(k) ? ' off' : ''}"><div class="cal-up-h">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : esc(calDay(k))}${bh ? ` <span class="cal-bh">${esc(bh)}</span>` : ''}</div>${ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}">
-      <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}${hi.map(holUp).join('')}</div>`;
+      <i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small>${compact ? '' : `<small class="cal-al">${CAL_BELL}${esc(calAlerts(e))}</small>`}</span></button>`).join('')}${bd.map(b => bdUp(b, k)).join('')}${hi.map(holUp).join('')}</div>`;
   }
   return h || `<div class="empty">Nothing in the next ${days} days.</div>`;
 }
@@ -2984,8 +2986,8 @@ function viewCalendar() {
   let cells = '';
   for (let i = 0; i < g.n; i++) {
     const k = addDays(g.start, i), d = parseISO(k), ev = calOn(k), out = d.getMonth() !== m;
-    const bh = calBH(k), hi = holItemsOn(k), chips = [...hi.map(holChip), ...ev.map(calEvBtn)];
-    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${ev.length || hi.length ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${ev.length + hi.length ? (ev.length + hi.length === 1 ? 'Open ' + esc(ev.length ? ev[0].title : hi[0].text) + ' on ' : 'Open the ' + (ev.length + hi.length) + ' things on ') : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
+    const bh = calBH(k), hi = holItemsOn(k), bd = bdOn(k), chips = [...bd.map(b => bdChip(b, k)), ...hi.map(holChip), ...ev.map(calEvBtn)], nn = ev.length + hi.length + bd.length;
+    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${nn ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${nn ? (nn === 1 ? 'Open ' + esc(ev.length ? ev[0].title : hi.length ? hi[0].text : bdLabel(bd[0], k)) + ' on ' : 'Open the ' + nn + ' things on ') : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
       ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${holCell(k, g.start)}${chips.slice(0, 3).join('')}${chips.length > 3 ? `<span class="cal-more">+${chips.length - 3} more</span>` : ''}</div>`;
   }
   const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -2999,6 +3001,7 @@ function viewCalendar() {
       </section>
       <aside class="cal-side">
         <section class="panel"><div class="panel-h"><h3>Next 7 days</h3></div>${calUpcoming(7)}</section>
+        ${bdPanel()}
         ${holPanel()}
       </aside>
     </div>`;
@@ -3009,7 +3012,7 @@ function calSettingsHtml() { // in Settings (the cog): how the alerts work, and 
   return `<div class="pop-sec">Family calendar</div>
     <div class="pop-cal pop-keep"><ol class="pop-cal-how"><li>Events are saved in the dashboard's own data file in OneDrive.</li>
       <li>Alerts show in the <b>bell</b> and the <b>Due</b> bar: from <b>1 week before</b>, <b>the day before</b> or <b>on the day</b>, as set on each event.</li>
-      <li>Nothing is sent to phones, and no push or email.</li></ol>
+      <li>Events are never sent to phones. Birthdays (with <b>Send to phones too</b> ticked) and holidays also come from the 09:00 phone alerts.</li></ol>
     <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
       <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Alex, Sam"><button type="submit" class="btn small">Save</button></div>
       ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form>
@@ -3066,13 +3069,14 @@ async function calSave(f) {
 const calDone = (f, verb) => `${verb} ${f.title} on ${calFull(f.date)}${f.allDay ? '' : ' at ' + f.time}.`;
 // a day in the month: one event opens it, several give a list to pick from, none adds a new one on that date
 function calDayClick(k) {
-  const ev = calOn(k), hi = holItemsOn(k);
-  if (!ev.length && !hi.length) return calNewForm({ date: k });
-  if (ev.length === 1 && !hi.length) return calOpenEvent(ev[0].id);
-  if (!ev.length && new Set(hi.map(x => x.t.id)).size === 1 && !PHONE.matches) return holOpen(hi[0].t.id);
+  const ev = calOn(k), hi = holItemsOn(k), bd = bdOn(k);
+  if (!ev.length && !hi.length && !bd.length) return calNewForm({ date: k });
+  if (ev.length === 1 && !hi.length && !bd.length) return calOpenEvent(ev[0].id);
+  if (bd.length === 1 && !ev.length && !hi.length) return bdOpen(bd[0].id);
+  if (!ev.length && !bd.length && new Set(hi.map(x => x.t.id)).size === 1 && !PHONE.matches) return holOpen(hi[0].t.id);
   $('#cal-day-h').textContent = calFull(k) + (calBH(k) ? ' · ' + calBH(k) : '');
   $('#cal-day-add').dataset.d = k;
-  $('#cal-day-list').innerHTML = hi.map(holUp).join('') + ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-pick" data-id="${esc(e.id)}"><i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small></span></button>`).join('');
+  $('#cal-day-list').innerHTML = bd.map(b => bdUp(b, k)).join('') + hi.map(holUp).join('') + ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-pick" data-id="${esc(e.id)}"><i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small></span></button>`).join('');
   openSheet('cal-day-sheet');
 }
 document.addEventListener('click', e => {
@@ -3114,6 +3118,133 @@ document.addEventListener('submit', async e => {
     catch { err.textContent = 'Couldn\'t save it to OneDrive. Check you\'re online and try again.'; err.hidden = false; }
     finally { CAL.saving = false; btn.disabled = false; }
   }
+});
+
+/* ---------- birthdays on the family calendar (#calendar): kept with the events in the data file (S.cal.bdays).
+   Each: { id, name, day, month (1-12), year (null if not known), address, group, rel, alert (days before, 0 = none), phone }.
+   Shown every year on its date (29 Feb shows on 28 Feb in other years) with the age they turn when the year is known.
+   Alerts: the bell and the Due bar from `alert` days before; with `phone` on, also the 09:00 phone job (rid bd:<id>,
+   name, age and date only: never the address). ---------- */
+const BD = { form: null, saving: false, group: 'All' };
+const BD_GROUPS = ['Family', 'Friends', 'Work', 'Other'];
+const BD_COL = { Family: 'hc3', Friends: 'hc2', Work: 'hc6', Other: 'hc4' };
+const BD_ALERTS = [[0, 'No alert'], [1, 'On the day'], [3, '3 days before'], [7, '1 week before'], [10, '10 days before'], [14, '2 weeks before'], [21, '3 weeks before']];
+const BD_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const BD_ICON = '<svg class="bd-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-8H4v8M2 21h20M7 13V9h10v4M12 9V6M12 3.5v.5"/></svg>';
+const bdList = () => ((S.cal && S.cal.bdays) || []).filter(b => b && b.id && b.name && b.day && b.month);
+const bdLeap = y => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+function bdDateIn(b, y) { // b's birthday in year y, as an ISO date (29 Feb -> 28 Feb when y isn't a leap year)
+  let d = +b.day; const m = +b.month; if (m === 2 && d === 29 && !bdLeap(y)) d = 28;
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+function bdNext(b, from) { // the next birthday on or after `from`
+  const y = +from.slice(0, 4), k = bdDateIn(b, y); return k >= from ? k : bdDateIn(b, y + 1);
+}
+const bdAge = (b, k) => b.year ? +k.slice(0, 4) - +b.year : null;
+const bdCol = b => BD_COL[b.group] || BD_COL.Other;
+const bdOn = k => bdList().filter(b => bdDateIn(b, +k.slice(0, 4)) === k).sort((a, b) => a.name.localeCompare(b.name));
+const bdLabel = (b, k) => { const a = bdAge(b, k); return `${b.name}'s birthday${a != null && a >= 0 ? ` (${a})` : ''}`; };
+const bdChip = (b, k) => { const a = bdAge(b, k); return `<button type="button" class="cal-ev bd-ev ${bdCol(b)}" data-act="bd-open" data-id="${esc(b.id)}" title="${esc(bdLabel(b, k))}">${BD_ICON} ${esc(b.name)}${a != null && a >= 0 ? ' ' + a : ''}</button>`; };
+const bdUp = (b, k) => { const a = bdAge(b, k); return `<button type="button" class="cal-up bd-up ${bdCol(b)}" data-act="bd-open" data-id="${esc(b.id)}"><i></i><span><b>${BD_ICON} ${esc(bdLabel(b, k))}</b><small>${esc([b.rel, b.group].filter(Boolean).join(' · ') || 'Birthday')}${a != null && a >= 0 ? ` · turns ${a}` : ''}</small></span></button>`; };
+function bdDue() { // birthdays inside their alert time, for the bell, the Due bar and (if phone) due-list.json
+  const t0 = todayISO(), out = [];
+  for (const b of bdList()) {
+    const n = +b.alert || 0; if (!n) continue;
+    const k = bdNext(b, t0), days = daysUntil(k);
+    const r = { rid: (b.phone ? 'bd:' : 'bdl:') + b.id, label: bdLabel(b, k), detail: [b.rel, b.group].filter(Boolean).join(' · ') || 'Birthday', date: k, days, lead: n + 1, kind: 'bd', bdId: b.id, tag: 'Birthday' };
+    if (b.phone) r.plead = Math.max(1, n);
+    out.push(r);
+  }
+  return out;
+}
+function bdPanel() {
+  const t0 = todayISO(), all = bdList().map(b => ({ b, k: bdNext(b, t0) })).sort((x, y) => x.k.localeCompare(y.k) || x.b.name.localeCompare(y.b.name));
+  const groups = BD_GROUPS.filter(g => all.some(x => (x.b.group || 'Other') === g));
+  if (BD.group !== 'All' && !groups.includes(BD.group)) BD.group = 'All';
+  const shown = all.filter(x => BD.group === 'All' || (x.b.group || 'Other') === BD.group);
+  const row = ({ b, k }) => { const d = daysUntil(k), a = bdAge(b, k);
+    return `<div class="bd-row ${bdCol(b)}"><button type="button" class="bd-main" data-act="bd-open" data-id="${esc(b.id)}"><i></i><span><b>${esc(b.name)}</b>
+      <small>${esc(calDay(k))} · ${d === 0 ? '<b class="bd-today">today</b>' : d === 1 ? 'tomorrow' : `in ${d} days`}${a != null && a >= 0 ? ` · turns ${a}` : ''}</small>
+      ${b.rel || b.group ? `<small>${esc([b.rel, b.group].filter(Boolean).join(' · '))}</small>` : ''}</span></button>
+      ${b.address ? `<button type="button" class="btn small bd-copy" data-act="bd-copy" data-id="${esc(b.id)}" aria-label="Copy ${esc(b.name)}'s address">Copy address</button>` : ''}</div>`; };
+  const first = shown.slice(0, 8), rest = shown.slice(8);
+  return `<section class="panel"><div class="panel-h"><h3>Birthdays</h3><button type="button" class="btn small" data-act="bd-new">+ Add birthday</button></div>
+    ${groups.length > 1 ? `<div class="sav-filter bd-filter" role="group" aria-label="Show">${['All', ...groups].map(g => `<button type="button" class="sf${BD.group === g ? ' on' : ''}" data-act="bd-group" data-g="${esc(g)}" aria-pressed="${BD.group === g}">${esc(g)}</button>`).join('')}</div>` : ''}
+    ${shown.length ? `<div class="bd-rows">${first.map(row).join('')}</div>${rest.length ? `<details class="hol-past"><summary>Show all (${shown.length})</summary><div class="bd-rows">${rest.map(row).join('')}</div></details>` : ''}`
+      : '<div class="empty">No birthdays yet. Use <b>+ Add birthday</b> to add one.</div>'}</section>`;
+}
+/* ---------- the birthday sheet ---------- */
+function bdFill(f) {
+  BD.form = f;
+  $('#bd-title-h').textContent = f.id ? 'Birthday' : 'Add birthday';
+  $('#bd-name').value = f.name || '';
+  $('#bd-day').innerHTML = '<option value="">Day</option>' + Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join(''); $('#bd-day').value = f.day ? String(f.day) : '';
+  $('#bd-month').innerHTML = '<option value="">Month</option>' + BD_MONTHS.map((m, i) => `<option value="${i + 1}">${m}</option>`).join(''); $('#bd-month').value = f.month ? String(f.month) : '';
+  $('#bd-year').value = f.year || '';
+  $('#bd-group').innerHTML = BD_GROUPS.map(g => `<option>${g}</option>`).join(''); $('#bd-group').value = f.group || 'Family';
+  $('#bd-rel').value = f.rel || ''; $('#bd-address').value = f.address || '';
+  $('#bd-alert').innerHTML = BD_ALERTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); $('#bd-alert').value = String(f.alert ?? 10);
+  $('#bd-phone').checked = f.phone !== false;
+  $('#bd-del').hidden = !f.id; $('#bd-err').hidden = true;
+  bdPaint();
+}
+function bdPaint() {
+  const n = +$('#bd-alert').value, ph = $('#bd-phone').checked, d = +$('#bd-day').value, m = +$('#bd-month').value, y = +$('#bd-year').value;
+  $('#bd-phone-row').hidden = !n;
+  let s = !n ? 'No alert. The birthday still shows on the calendar every year.' : `Alert ${n === 1 ? 'on the day' : n + ' days before and on the day'} in the bell and the Due bar${ph ? ', and on phones from the 09:00 job (name, age and date only)' : ''}.`;
+  if (d && m) { const t0 = todayISO(), k = bdNext({ day: d, month: m }, t0), a = y ? +k.slice(0, 4) - y : null; s = `Next: ${calFull(k)}${a != null && a >= 0 ? `, turning ${a}` : ''}. ` + s; }
+  $('#bd-sum').textContent = s;
+}
+function bdNew() { bdFill({ id: null, name: '', day: '', month: '', year: null, address: '', group: 'Family', rel: '', alert: 10, phone: true }); openSheet('bd-sheet'); }
+function bdOpen(id) { const b = bdList().find(x => x.id === id); if (!b) return; closeSheets(); setTimeout(() => { bdFill(Object.assign({}, b)); openSheet('bd-sheet'); }, 0); }
+function bdRead() {
+  const yv = $('#bd-year').value.trim();
+  return Object.assign({}, BD.form, { name: $('#bd-name').value.trim().slice(0, 60), day: +$('#bd-day').value || 0, month: +$('#bd-month').value || 0, year: yv ? +yv : null,
+    group: $('#bd-group').value, rel: $('#bd-rel').value.trim().slice(0, 40), address: $('#bd-address').value.trim().slice(0, 300), alert: +$('#bd-alert').value || 0, phone: $('#bd-phone').checked });
+}
+function bdCheck(x) {
+  if (!x.name) return 'Add their name.';
+  if (!x.day || !x.month) return 'Pick the day and month of their birthday.';
+  const dim = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][x.month - 1];
+  if (x.day > dim) return `${BD_MONTHS[x.month - 1]} only has ${dim} days.`;
+  const ty = +todayISO().slice(0, 4);
+  if (x.year != null && (!Number.isInteger(x.year) || x.year < 1900 || x.year > ty)) return `The year must be between 1900 and ${ty}, or blank if you don't know it.`;
+  if (x.year && x.month === 2 && x.day === 29 && !bdLeap(x.year)) return `${x.year} wasn't a leap year, so there was no 29 February.`;
+  if (x.year && bdDateIn(x, x.year) > todayISO()) return 'That date of birth is in the future.';
+  return '';
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act^="bd-"]'); if (!el) return;
+  const a = el.dataset.act;
+  if (a === 'bd-new') { e.preventDefault(); bdNew(); }
+  else if (a === 'bd-open') { e.preventDefault(); e.stopPropagation(); bdOpen(el.dataset.id); }
+  else if (a === 'bd-group') { BD.group = el.dataset.g; render(); }
+  else if (a === 'bd-copy') {
+    const b = bdList().find(x => x.id === el.dataset.id); if (!b || !b.address) return;
+    (navigator.clipboard ? navigator.clipboard.writeText(`${b.name}\n${b.address}`) : Promise.reject()).then(() => toast(`Copied ${b.name}'s address.`), () => toast('Couldn\'t copy. Open the birthday and copy the address from there.', true));
+  }
+  else if (a === 'bd-del') {
+    const f = BD.form; if (!f || !f.id) return;
+    askConfirm(`Delete ${f.name}'s birthday?`, 'This removes it, with the address, from the family calendar.', 'Delete', async () => {
+      S.cal = Object.assign({}, S.cal, { bdays: bdList().filter(x => x.id !== f.id) }); closeSheets(); render();
+      try { await saveFin(); toast(`Deleted ${f.name}'s birthday.`); } catch {}
+    });
+  }
+});
+document.addEventListener('change', e => { if (['bd-alert', 'bd-phone', 'bd-day', 'bd-month'].includes(e.target.id)) bdPaint(); });
+document.addEventListener('input', e => { if (e.target.id === 'bd-year') bdPaint(); });
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'bd-form') return;
+  e.preventDefault(); if (BD.saving) return;
+  const x = bdRead(), err = $('#bd-err'), msg = bdCheck(x);
+  if (msg) { err.textContent = msg; err.hidden = false; return; }
+  BD.saving = true; const btn = $('#bd-save'); btn.disabled = true;
+  const b = { id: x.id || ('bd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)), name: x.name, day: x.day, month: x.month, year: x.year, address: x.address, group: x.group, rel: x.rel, alert: x.alert, phone: !!x.phone };
+  try {
+    S.cal = Object.assign({}, S.cal, { bdays: [...bdList().filter(y => y.id !== b.id), b] }); render();
+    await saveFin(); closeSheets(); toast(`${x.id ? 'Saved' : 'Added'} ${b.name}'s birthday (${b.day} ${BD_MONTHS[b.month - 1]}).`);
+  } catch { err.textContent = 'Couldn\'t save it to OneDrive. Check you\'re online and try again.'; err.hidden = false; }
+  finally { BD.saving = false; btn.disabled = false; }
 });
 
 /* ---------- holidays on the family calendar (#calendar): kept with the events in the dashboard's data file (S.cal.trips).
