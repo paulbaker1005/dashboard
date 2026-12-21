@@ -3125,6 +3125,7 @@ const HOL_COLS = ['Teal', 'Orange', 'Sky', 'Pink', 'Lime', 'Purple', 'Gold', 'Re
 const HOL_COVERS = ['', 'Package (flights and hotel)', 'Flights', 'Hotel', 'Cruise', 'Parking', 'Excursions', 'Car hire', 'Transfers', 'Travel insurance', 'Other'];
 const HOL_BOARDS = ['', 'Room only', 'Self catering', 'Bed and breakfast', 'Half board', 'Full board', 'All inclusive'];
 const HOL_PARK = ['', 'Meet and greet', 'Park and ride', 'On airport', 'Off airport', 'Valet'];
+const HOL_XFER = ['', 'Private', 'Shared shuttle', 'Taxi', 'Hotel shuttle', 'Coach', 'Train or bus'];
 // each section of the form: [field, label, type, options]; types: text, date, time, money, num, select, check, wide (text over the full width)
 const HOL_SECT = {
   bookings: { title: 'Booked with', one: 'Company', add: 'Add a company', fields: [['company', 'Company', 'text'], ['covers', 'What it covers', 'select', HOL_COVERS], ['ref', 'Booking ref', 'text'], ['price', 'Total price (£)', 'money'], ['contact', 'Phone or website', 'wide']] },
@@ -3133,6 +3134,7 @@ const HOL_SECT = {
   cruises: { title: 'Cruise', one: 'Cruise', add: 'Add a cruise', fields: [['line', 'Cruise line', 'text'], ['ship', 'Ship', 'text'], ['cabin', 'Cabin', 'text'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']],
     sub: { key: 'stops', title: 'Sailing dates and stops (first = embark, last = disembark)', add: 'Add a stop', fields: [['date', 'Date', 'date'], ['port', 'Port (or At sea)', 'text'], ['arrive', 'Arrives', 'time'], ['depart', 'Departs', 'time']] } },
   parking: { title: 'Parking', one: 'Parking', add: 'Add parking', fields: [['company', 'Company', 'text'], ['airport', 'Airport or car park', 'text'], ['type', 'Type', 'select', HOL_PARK], ['inDate', 'Drop off', 'date'], ['inTime', 'At', 'time'], ['outDate', 'Pick up', 'date'], ['outTime', 'At', 'time'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
+  transfers: { title: 'Transfers', one: 'Transfer', add: 'Add a transfer', fields: [['date', 'Date', 'date'], ['time', 'Pick-up time', 'time'], ['from', 'From (e.g. airport)', 'text'], ['to', 'To (e.g. hotel)', 'text'], ['type', 'Type', 'select', HOL_XFER], ['company', 'Company', 'text'], ['ref', 'Booking ref', 'text'], ['contact', 'Driver or company phone', 'text'], ['price', 'Price (£)', 'money']] },
   excursions: { title: 'Excursions', one: 'Excursion', add: 'Add an excursion', fields: [['date', 'Date', 'date'], ['time', 'Time', 'time'], ['title', 'What', 'wide'], ['location', 'Where (meeting point)', 'wide'], ['company', 'Booked with', 'text'], ['ref', 'Booking ref', 'text'], ['price', 'Price (£)', 'money']] },
   payments: { title: 'Payments and balances', one: 'Payment', add: 'Add a payment', fields: [['what', 'What (deposit, balance…)', 'text'], ['company', 'Pay to', 'text'], ['amount', 'Amount (£)', 'money'], ['due', 'Due by', 'date'], ['paid', 'Paid', 'check']] }
 };
@@ -3151,6 +3153,7 @@ function holDates(t) { // every date the holiday touches (payments not included:
   for (const h of t.hotels || []) d.push(h.inDate, h.outDate);
   for (const c of t.cruises || []) for (const s of c.stops || []) d.push(s.date);
   for (const p of t.parking || []) d.push(p.inDate, p.outDate);
+  for (const x of t.transfers || []) d.push(x.date);
   for (const x of t.excursions || []) d.push(x.date);
   return d.filter(x => HOL_ISO.test(x || '')).sort();
 }
@@ -3181,6 +3184,7 @@ function holItemsOn(k, only) {
       if (p.inDate === k) out.push({ t, time: p.inTime || '', kind: 'parking', text: 'Parking drop off · ' + (holShort(p.airport) || holShort(p.company) || 'car park') });
       if (p.outDate === k) out.push({ t, time: p.outTime || '', kind: 'parking', text: 'Parking pick up · ' + (holShort(p.airport) || holShort(p.company) || 'car park') });
     }
+    for (const x of t.transfers || []) if (x.date === k) out.push({ t, time: x.time || '', kind: 'transfer', text: 'Transfer · ' + ([holShort(x.from), holShort(x.to)].filter(Boolean).join(' → ') || holShort(x.company) || 'pick-up') });
     for (const x of t.excursions || []) if (x.date === k) out.push({ t, time: x.time || '', kind: 'excursion', text: (holShort(x.title) || 'Excursion') + (x.location ? ' · ' + holShort(x.location) : '') });
     for (const p of t.payments || []) if (!p.paid && p.due === k) out.push({ t, time: '', kind: 'pay', text: `${holShort(p.what) || 'Payment'} due · ${holName(t)}` + (holNum(p.amount) != null ? ' · ' + money(holNum(p.amount)) : '') });
   }
@@ -3197,7 +3201,7 @@ function holCheckin(f) {
 /* ---------- money ---------- */
 function holMoney(t) {
   const priced = [...(t.bookings || []).map(b => b.price)].map(holNum).filter(n => n != null);
-  const parts = ['flights', 'hotels', 'cruises', 'parking', 'excursions'].flatMap(k => (t[k] || []).map(x => holNum(x.price))).filter(n => n != null);
+  const parts = ['flights', 'hotels', 'cruises', 'parking', 'transfers', 'excursions'].flatMap(k => (t[k] || []).map(x => holNum(x.price))).filter(n => n != null);
   const total = priced.length ? priced.reduce((a, b) => a + b, 0) : parts.reduce((a, b) => a + b, 0);
   const pays = (t.payments || []).map(p => ({ p, n: holNum(p.amount) })).filter(x => x.n != null);
   const owed = pays.filter(x => !x.p.paid).reduce((a, x) => a + x.n, 0), paid = pays.filter(x => x.p.paid).reduce((a, x) => a + x.n, 0);
@@ -3292,7 +3296,7 @@ function holDetail(t) {
     while (k <= sp.end && n++ < 120) { const it = holItemsOn(k, t).filter(x => x.kind !== 'pay');
       days += `<div class="hol-day${it.length ? '' : ' free'}"><div class="hol-day-h">${esc(calDay(k))}</div><div>${it.length ? it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('') : '<span class="muted">Free day</span>'}</div></div>`;
       k = addDays(k, 1); }
-    const before = [...new Set((t.flights || []).map(f => holCheckin(f)).filter(c => c && c.date < sp.start).map(c => c.date)), ...new Set((t.parking || []).filter(p => p.inDate && p.inDate < sp.start).map(p => p.inDate))];
+    const before = [...new Set((t.flights || []).map(f => holCheckin(f)).filter(c => c && c.date < sp.start).map(c => c.date)), ...new Set((t.parking || []).filter(p => p.inDate && p.inDate < sp.start).map(p => p.inDate)), ...(t.transfers || []).filter(x => x.date && x.date < sp.start).map(x => x.date)];
     for (const b of [...new Set(before)].sort()) { const it = holItemsOn(b, t).filter(x => x.kind !== 'pay'); if (it.length) days = `<div class="hol-day"><div class="hol-day-h">${esc(calDay(b))}</div><div>${it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('')}</div></div>` + days; }
     h += `<h4 class="hol-h">Day by day</h4><div class="hol-days">${days}</div>`;
   }
@@ -3303,6 +3307,7 @@ function holDetail(t) {
   h += block('Cruise', t.cruises, c => `<b>${esc([c.line, c.ship].filter(Boolean).join(' · ') || 'Cruise')}</b>${row('Cabin', c.cabin)}${row('Booked with', c.company)}${row('Booking ref', c.ref)}${row('Price', holNum(c.price) != null ? money(holNum(c.price)) : '')}
     ${(c.stops || []).length ? `<table class="hol-stops"><thead><tr><th>Date</th><th>Port</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${c.stops.map((s, i) => `<tr><td>${esc(s.date ? calDay(s.date) : '')}</td><td>${esc(s.port || '')}${stopLabel(c, i) ? ` <small class="muted">${stopLabel(c, i)}</small>` : ''}</td><td>${esc(s.arrive || '')}</td><td>${esc(s.depart || '')}</td></tr>`).join('')}</tbody></table>` : ''}`);
   h += block('Parking', t.parking, p => `<b>${esc([p.company, p.airport].filter(Boolean).join(' · ') || 'Parking')}</b>${row('Type', p.type)}${row('Drop off', [p.inDate ? calFull(p.inDate) : '', p.inTime].filter(Boolean).join(' '))}${row('Pick up', [p.outDate ? calFull(p.outDate) : '', p.outTime].filter(Boolean).join(' '))}${row('Booking ref', p.ref)}${row('Price', holNum(p.price) != null ? money(holNum(p.price)) : '')}`);
+  h += block('Transfers', t.transfers, x => `<b>${esc([x.from, x.to].filter(Boolean).join(' → ') || x.company || 'Transfer')}</b>${row('Pick-up', [x.date ? calFull(x.date) : '', x.time].filter(Boolean).join(' '))}${row('Type', x.type)}${row('Company', x.company)}${row('Booking ref', x.ref)}${x.contact ? (/^\+?[\d\s()-]{6,}$/.test(x.contact) ? `<div class="hol-kv"><span>Phone</span><b><a href="tel:${esc(x.contact.replace(/[^\d+]/g, ''))}">${esc(x.contact)}</a></b></div>` : row('Contact', x.contact)) : ''}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Excursions', t.excursions, x => `<b>${esc(x.title || 'Excursion')}</b>${row('When', [x.date ? calFull(x.date) : '', x.time].filter(Boolean).join(' '))}${row('Where', x.location)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Booked with', t.bookings, b => `<b>${esc(b.company || 'Company')}</b>${row('Covers', b.covers)}${row('Booking ref', b.ref)}${row('Price', holNum(b.price) != null ? money(holNum(b.price)) : '')}${row('Contact', b.contact)}`);
   if (t.notes) h += `<h4 class="hol-h">Notes</h4><p class="hol-notes">${esc(t.notes)}</p>`;
@@ -3324,12 +3329,12 @@ function holOpen(id) {
 }
 
 /* ---------- the form ---------- */
-function holBlank() { return { id: null, name: '', dest: '', colour: holNextColour(), who: [], start: '', end: '', notes: '', bookings: [], flights: [], hotels: [], cruises: [], parking: [], excursions: [], payments: [] }; }
+function holBlank() { return { id: null, name: '', dest: '', colour: holNextColour(), who: [], start: '', end: '', notes: '', bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], excursions: [], payments: [] }; }
 function holNextColour() { const used = holTrips().map(t => +t.colour || 0); for (let i = 0; i < HOL_COLS.length; i++) if (!used.includes(i)) return i; return holTrips().length % HOL_COLS.length; }
 function holCopy(t) { const f = JSON.parse(JSON.stringify(t)); for (const k of HOL_LISTS) f[k] = Array.isArray(f[k]) ? f[k] : []; f.who = Array.isArray(f.who) ? f.who : []; return f; }
 function holNewForm() { HOL.form = holBlank(); holPaintForm(true); openSheet('hol-sheet'); }
 function holEditForm(id) { const t = holTrips().find(x => x.id === id); if (!t) return; HOL.form = holCopy(t); holPaintForm(false); openSheet('hol-sheet'); }
-const HOL_CO = ['TUI', 'Jet2holidays', 'Jet2', 'easyJet holidays', 'easyJet', 'Ryanair', 'British Airways', 'British Airways Holidays', 'Virgin Atlantic', 'Virgin Holidays', 'loveholidays', 'On the Beach', 'lastminute.com', 'Expedia', 'Booking.com', 'Hotels.com', 'Airbnb', 'Trip.com', 'Kuoni', 'Hays Travel', 'Trailfinders', 'P&O Cruises', 'Royal Caribbean', 'MSC Cruises', 'Celebrity Cruises', 'Princess Cruises', 'Cunard', 'Norwegian Cruise Line', 'Virgin Voyages', 'Marella Cruises', 'Fred. Olsen', 'Holiday Extras', 'APH', 'Purple Parking', 'Airparks', 'Viator', 'GetYourGuide', 'Klook'];
+const HOL_CO = ['TUI', 'Jet2holidays', 'Jet2', 'easyJet holidays', 'easyJet', 'Ryanair', 'British Airways', 'British Airways Holidays', 'Virgin Atlantic', 'Virgin Holidays', 'loveholidays', 'On the Beach', 'lastminute.com', 'Expedia', 'Booking.com', 'Hotels.com', 'Airbnb', 'Trip.com', 'Kuoni', 'Hays Travel', 'Trailfinders', 'P&O Cruises', 'Royal Caribbean', 'MSC Cruises', 'Celebrity Cruises', 'Princess Cruises', 'Cunard', 'Norwegian Cruise Line', 'Virgin Voyages', 'Marella Cruises', 'Fred. Olsen', 'Holiday Extras', 'APH', 'Purple Parking', 'Airparks', 'Holiday Taxis', 'Hoppa', 'Suntransfers', 'Welcome Pickups', 'Viator', 'GetYourGuide', 'Klook'];
 function holField(sec, i, j, [k, label, type, opts], row) {
   const path = j == null ? `${sec}.${i}.${k}` : `${sec}.${i}.stops.${j}.${k}`, id = 'hf-' + path.replace(/\./g, '-'), v = row[k] == null ? '' : row[k];
   if (type === 'check') return `<label class="check-row hol-chk"><input type="checkbox" id="${id}" data-f="${path}"${v ? ' checked' : ''}> ${esc(label)}</label>`;
@@ -3376,7 +3381,7 @@ function holPaintForm(isNew) {
     <div class="field"><span class="flab">Who's going</span><div class="cal-who" role="group" aria-label="Who's going">${[...ppl, 'Everyone'].map(n => { const on = n === 'Everyone' ? !f.who.length : f.who.includes(n);
       return `<button type="button" class="cal-tag ${on ? (n === 'Everyone' ? 'cp-all' : calColour([n])) + ' on' : ''}" data-act="hol-who" data-n="${esc(n)}" aria-pressed="${on}">${esc(n)}</button>`; }).join('')}</div></div>
     ${HOL_LISTS.map(holSection).join('')}
-    <div class="field"><label for="hf-notes">Notes</label><textarea id="hf-notes" data-f="notes" rows="3" maxlength="2000" placeholder="e.g. transfer details, what to pack">${esc(f.notes)}</textarea></div>
+    <div class="field"><label for="hf-notes">Notes</label><textarea id="hf-notes" data-f="notes" rows="3" maxlength="2000" placeholder="e.g. what to pack, things to remember">${esc(f.notes)}</textarea></div>
     <datalist id="hol-cos">${[...new Set([...holTrips().flatMap(t => HOL_LISTS.flatMap(k => (t[k] || []).map(x => x.company))), ...HOL_CO].filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
   for (const d of document.querySelectorAll('#hol-body details.hol-sec')) if (open.has(d.dataset.sec)) d.open = true;
   $('#hol-del').hidden = !f.id; $('#hol-del').dataset.id = f.id || ''; $('#hol-err').hidden = true;
@@ -3411,7 +3416,7 @@ function holClean(src) {
 }
 // adds what was read to the form: blank fields are filled, rows that are already there (same flight, hotel…) are completed, not doubled
 const HOL_KEY = { bookings: r => (r.company + '|' + r.ref).toLowerCase(), flights: r => (r.no + '|' + r.date).replace(/\s/g, '').toLowerCase(), hotels: r => (r.name || '').toLowerCase().replace(/^the\s+|\W/g, ''), cruises: r => (r.ship || r.line || '').toLowerCase(),
-  parking: r => (r.inDate + '|' + (r.company || '')).toLowerCase(), excursions: r => (r.date + '|' + (r.title || '')).toLowerCase(), payments: r => (r.what + '|' + r.due + '|' + r.amount).toLowerCase() };
+  parking: r => (r.inDate + '|' + (r.company || '')).toLowerCase(), transfers: r => (r.date + '|' + (r.from || '') + '|' + (r.to || '')).toLowerCase(), excursions: r => (r.date + '|' + (r.title || '')).toLowerCase(), payments: r => (r.what + '|' + r.due + '|' + r.amount).toLowerCase() };
 function holMerge(src) {
   const f = HOL.form, p = holClean(src), n = {};
   for (const k of ['name', 'dest', 'start', 'end']) if (!f[k] && p[k]) f[k] = p[k];
@@ -3426,7 +3431,7 @@ function holMerge(src) {
 }
 function holReadMsg(t, bad) { const el = $('#hol-read-msg'); if (!el) return; el.textContent = t; el.hidden = !t; el.className = 'hol-read-msg' + (bad ? ' bad' : ''); }
 function holFoundText(n) {
-  const names = { flights: ['flight', 'flights'], hotels: ['hotel', 'hotels'], cruises: ['cruise', 'cruises'], parking: ['parking booking', 'parking bookings'], excursions: ['excursion', 'excursions'], payments: ['payment', 'payments'], bookings: ['company', 'companies'] };
+  const names = { flights: ['flight', 'flights'], hotels: ['hotel', 'hotels'], cruises: ['cruise', 'cruises'], parking: ['parking booking', 'parking bookings'], transfers: ['transfer', 'transfers'], excursions: ['excursion', 'excursions'], payments: ['payment', 'payments'], bookings: ['company', 'companies'] };
   const l = Object.entries(n).filter(([, v]) => v).map(([k, v]) => `${v} ${names[k][v === 1 ? 0 : 1]}`);
   return l.length ? `Added ${l.join(', ')}. Check them below and fill any gaps before saving.` : 'Nothing new found to add. Fill it in below, or try Claude for a better read.';
 }
@@ -3434,7 +3439,7 @@ function holAfterRead(n) { holPaintForm(false); holReadMsg(holFoundText(n)); for
 let holReader = null;
 function holLoadReader() { // holiday-read.js: the reader, only fetched the first time it's needed
   if (holReader) return holReader;
-  holReader = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'holiday-read.js?v=2026-12-20a'; s.onload = () => window.HolRead ? ok(window.HolRead) : no(new Error('reader')); s.onerror = () => { holReader = null; no(new Error('reader')); }; document.head.appendChild(s); });
+  holReader = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'holiday-read.js?v=2026-12-21a'; s.onload = () => window.HolRead ? ok(window.HolRead) : no(new Error('reader')); s.onerror = () => { holReader = null; no(new Error('reader')); }; document.head.appendChild(s); });
   return holReader;
 }
 async function holReadText(text) {
@@ -3461,6 +3466,7 @@ const HOL_PROMPT = `Please read the holiday booking I've attached (email, PDF or
 "hotels":[{"name":"","address":"","inDate":"","inTime":"","outDate":"","outTime":"","board":"Room only | Self catering | Bed and breakfast | Half board | Full board | All inclusive","room":"","company":"","ref":"","price":0}],
 "cruises":[{"line":"","ship":"","cabin":"","company":"","ref":"","price":0,"stops":[{"date":"","port":"port, or At sea","arrive":"","depart":""}]}],
 "parking":[{"company":"","airport":"","type":"Meet and greet | Park and ride | On airport | Off airport | Valet","inDate":"","inTime":"","outDate":"","outTime":"","ref":"","price":0}],
+"transfers":[{"date":"","time":"pick-up time","from":"","to":"","type":"Private | Shared shuttle | Taxi | Hotel shuttle | Coach | Train or bus","company":"","ref":"","contact":"phone number","price":0}],
 "excursions":[{"date":"","time":"","title":"","location":"meeting point","company":"","ref":"","price":0}],
 "payments":[{"what":"Deposit, Balance, Instalment…","company":"","amount":0,"due":"","paid":true}]}`;
 function holReadJson(text) {

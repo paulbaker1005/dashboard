@@ -112,7 +112,8 @@
     air: ['Jet2', 'easyJet', 'Ryanair', 'British Airways', 'Virgin Atlantic', 'Aer Lingus', 'Wizz Air', 'Loganair', 'Emirates', 'Qatar Airways', 'Vueling', 'Iberia', 'KLM', 'Lufthansa', 'Turkish Airlines'],
     cruise: ['P&O Cruises', 'Royal Caribbean', 'MSC Cruises', 'Celebrity Cruises', 'Princess Cruises', 'Cunard', 'Carnival', 'Norwegian Cruise Line', 'Virgin Voyages', 'Fred. Olsen', 'Fred Olsen', 'Marella Cruises', 'Holland America', 'Costa Cruises', 'Ambassador Cruise Line', 'Viking', 'Disney Cruise Line', 'Seabourn', 'Oceania Cruises', 'Azamara', 'Silversea', 'Saga Cruises'],
     park: ['Holiday Extras', 'APH', 'Purple Parking', 'Airparks', 'Looking4Parking', 'SkyParkSecure', 'NCP', 'Simply Parking', 'Paypark'],
-    exc: ['Viator', 'GetYourGuide', 'Klook', 'Tiqets', 'Musement', 'Civitatis', 'Attraction World', 'Holiday Taxis', 'Hoppa', 'Suntransfers', 'Welcome Pickups'],
+    exc: ['Viator', 'GetYourGuide', 'Klook', 'Tiqets', 'Musement', 'Civitatis', 'Attraction World'],
+    xfer: ['Holiday Taxis', 'Hoppa', 'Suntransfers', 'Welcome Pickups', 'Shuttle Direct', 'HolidayTransfers', 'Resorthoppa', 'Transfeero', 'Blacklane'],
     car: ['Hertz', 'Avis', 'Europcar', 'Enterprise', 'Sixt', 'Goldcar', 'Record Go', 'Centauro', 'Rentalcars.com', 'Zest Car Rental'] };
   const coRe = n => new RegExp('(^|[^A-Za-z])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*') + '(?![A-Za-z])', 'i');
   function findCompany(text, kinds) { // the one mentioned first wins; longer names before shorter ones (easyJet holidays before easyJet)
@@ -167,7 +168,7 @@
     const lineAt = i => { let lo = 0; for (let k = 0; k < at.length; k++) if (at[k] <= i) lo = k; return lo; };
     const win = (i, a, b) => lines.slice(Math.max(0, i - a), i + b + 1).join('\n');
     const firstDate = (i, a, b) => { for (let d = 0; d <= Math.max(a, b); d++) { for (const k of [i + d, i - d]) if (k >= 0 && k < lines.length && (k >= i - a && k <= i + b)) { const x = datesIn(lines[k]); if (x.length) return x[0].iso; } } return ''; };
-    const out = { bookings: [], flights: [], hotels: [], cruises: [], parking: [], excursions: [], payments: [] };
+    const out = { bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], excursions: [], payments: [] };
     const refs = refsIn(joined), mainRef = refs[0] ? refs[0].r : '';
 
     // flights: a flight number, with the date, times and airports around it
@@ -197,7 +198,7 @@
     const NOT_NAME = /check|transfer|booking|\.com|price|£|total|offer|deals?|reviews?|insurance|parking|flight|airport|thank|your |included|cancel|terms|policy|search|book |manage|nights?\b|guests?\b|room type|board/i;
     const hotelNames = [];
     lines.forEach((l, i) => { const m = /^(?:hotel|accommodation|property|resort|staying at|where you'?re staying)\s*(?:name)?\s*[:\-–]\s*(.{3,80})$/i.exec(l); if (m && !NOT_NAME.test(m[1])) hotelNames.push({ i, name: m[1].trim() }); });
-    if (!hotelNames.length) lines.forEach((l, i) => { if (l.length <= 70 && HOTEL_W.test(l) && !NOT_NAME.test(l) && /[A-Z]/.test(l[0]) && !/[.!?]$/.test(l) && l.split(' ').length <= 9) hotelNames.push({ i, name: l.replace(/[,:;]+$/, '') }); });
+    if (!hotelNames.length) lines.forEach((l, i) => { if (l.length <= 70 && HOTEL_W.test(l) && !NOT_NAME.test(l) && !/^(?:to|from|pick[\s-]?up|drop[\s-]?off|destination)\b/i.test(l) && /[A-Z]/.test(l[0]) && !/[.!?]$/.test(l) && l.split(' ').length <= 9) hotelNames.push({ i, name: l.replace(/[,:;]+$/, '') }); });
     const seen = new Set();
     for (const { i, name } of hotelNames.slice(0, 6)) {
       const key = name.toLowerCase().replace(/\W/g, ''); if (seen.has(key)) continue; seen.add(key);
@@ -258,6 +259,25 @@
       const pr = zone.find(l => /total|price|paid|cost|amount/i.test(l) && moneyIn(l).length); if (pr) p.price = String(moneyIn(pr)[0].n);
       if (pco) p.ref = mainRef;
       if (p.inDate) out.parking.push(p);
+    }
+
+    // transfers: each pick-up line with a date (outbound and return), from and to where they're labelled
+    const xco = findCompany(joined, ['xfer']);
+    if (xco || (joined.match(/\btransfers?\b/gi) || []).length >= 2) {
+      const XL = /\b(transfer|pick[\s-]?up|collection|outbound|inbound|return journey|arrival|departure)\b/i;
+      lines.forEach((l, i) => {
+        if (!XL.test(l) || /parking|car park|check[\s-]?(in|out)|flight\b/i.test(l) && !/transfer|pick[\s-]?up/i.test(l)) return;
+        const date = (datesIn(l)[0] || datesIn(lines[i + 1] || '')[0] || {}).iso; if (!date) return;
+        if (out.transfers.some(x => x.date === date)) return;
+        let e = i + 1; while (e < lines.length && e <= i + 6 && !(e > i + 1 && XL.test(lines[e]) && (datesIn(lines[e]).length || datesIn(lines[e + 1] || '').length))) e++;
+        const zone = lines.slice(i, e).join('\n'), tm = /pick[\s-]?up(?: time)?\s*[:\-–]?\s*(?:at\s*)?([01]?\d|2[0-3])[:.]([0-5]\d)/i.exec(zone), ts = timesIn(l)[0] || timesIn(lines[i + 1] || '')[0];
+        const fr = /(?:^|\n)\s*(?:from|pick[\s-]?up (?:point|location|address))\s*[:\-–]\s*(.{3,100})/i.exec(zone), to = /(?:^|\n)\s*(?:to|drop[\s-]?off(?: point| location| address)?|destination)\s*[:\-–]\s*(.{3,100})/i.exec(zone);
+        const ph = /(?:phone|tel|telephone|call|contact|emergency)\D{0,20}?(\+?\d[\d\s()-]{7,18}\d)/i.exec(zone);
+        const pr = zone.split('\n').find(x => /total|price|paid|cost/i.test(x) && moneyIn(x).length);
+        const ty = /(private|shared|shuttle|taxi|coach)/i.exec(zone);
+        out.transfers.push({ date, time: tm ? pad(+tm[1]) + ':' + tm[2] : ts ? ts.t : '', from: fr ? fr[1].trim() : '', to: to ? to[1].trim() : '', type: ty ? (/private/i.test(ty[1]) ? 'Private' : /shared|shuttle/i.test(ty[1]) ? 'Shared shuttle' : /taxi/i.test(ty[1]) ? 'Taxi' : 'Coach') : '', company: xco ? xco.n : '', ref: xco ? mainRef : '', contact: ph ? ph[1].trim() : '', price: pr ? String(moneyIn(pr)[0].n) : '' });
+      });
+      if (out.transfers.length > 4) out.transfers = out.transfers.slice(0, 4);
     }
 
     // excursions
