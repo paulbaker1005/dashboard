@@ -160,11 +160,13 @@ async function loadFeed(parent) {
     const p = parent || {}; if (!p.driveId || !p.id) return;
     G.parent = p; // the Dashboard folder, for saving the job times you ask for
     const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`).then(r => r.ok ? r.text() : null, () => null);
-    const [bal, tx, st, sd, ss, ev, sch, want, dl] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json'), get('schedule-wanted.json'), get('due-list.json')]);
+    const [bal, tx, st, sd, ss, ev, sch, want, dl, md, ms] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json'), get('schedule-wanted.json'), get('due-list.json'), get('meter-daily.json'), get('meter-status.json')]);
     const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
     S.ev = json(ev) || S.ev; // both cars' battery, from the balance-feed EV job at 7pm
     S.solarFeed = json(sd) || S.solarFeed; // from the balance-feed GitHub job, once a day
     S.solarStatus = json(ss) || S.solarStatus;
+    S.meter = json(md) || S.meter; // half-hourly smart meter readings (electricity import, gas) from Bright, saved by the morning job
+    S.meterStatus = json(ms) || S.meterStatus;
     S.sched = json(sch) || S.sched; // the real job times, read back from cron-job.org by the morning job
     S.schedWant = json(want) || S.schedWant; // the times you asked for in Settings, applied by the next morning run
     const dlj = json(dl); if (dlj && Array.isArray(dlj.items)) G.dueSaved = JSON.stringify(dlj.items);
@@ -2184,17 +2186,30 @@ function solDay(ds, rec, en) {
     d.exp = sumN(d.expSol, d.expBat);
     d.self = sumN(d.solHome, n(a, 'solar_to_storage')); // solar kept rather than exported
   } else { const m = Object.values(rec).find(x => x && typeof x === 'object' && 'meter_import' in x); Object.assign(d, { gen: null, imp: n(m, 'meter_import'), exp: n(m, 'meter_export') }); }
-  // peak / off-peak: the share of the day's grid power that fell in the off-peak hours
-  d.off = null; d.est = false; const c = (rec.curve || {}).grid || [];
-  if (d.imp != null && c.length > 1 && (en.elec.offStart || en.elec.offStart2)) {
+  // peak / off-peak: from the smart meter's half hours when Bright has the whole day; otherwise the share of the day's
+  // grid power (solar system's meter, every 20 minutes) that fell in the off-peak hours
+  d.off = null; d.est = false; d.meter = false; const c = (rec.curve || {}).grid || [], mt = meterDay(ds, en), hours = en.elec.offStart || en.elec.offStart2;
+  if (mt.elec) { d.imp = mt.elec.tot; d.off = hours ? mt.elec.off : 0; d.meter = true; }
+  else if (d.imp != null && c.length > 1 && hours) {
     let tot = 0, o = 0;
     c.forEach(([m, w], i) => { if (w <= 0) return; const dt = Math.min(60, Math.max(1, ((c[i + 1] || [m + 20])[0]) - m)); tot += w * dt; if (inOff(m, en.elec)) o += w * dt; });
     d.off = tot ? d.imp * o / tot : 0;
   } else if (d.imp != null) { d.off = Math.min(d.imp, d.gridBat || 0); d.est = true; } // no curve: the battery's grid top-up counts as off-peak
   d.peak = d.imp == null ? null : Math.max(0, d.imp - (d.off || 0));
   const pk = rateAt(en, 'elec', 'peak', ds), op = rateAt(en, 'elec', 'offpeak', ds) ?? pk, ex = rateAt(en, 'exp', 'rate', ds), sc = rateAt(en, 'elec', 'standing', ds);
+  d.gas = d.gasCost = d.gasStd = null; d.gasHh = null;
+  if (mt.gas) { const gu = rateAt(en, 'gas', 'unit', ds), gs = rateAt(en, 'gas', 'standing', ds);
+    Object.assign(d, { gas: mt.gas.tot, gasHh: mt.gas.hh, gasCost: gu != null ? mt.gas.tot * gu / 100 : null, gasStd: gs != null ? gs / 100 : null }); }
   return Object.assign(d, { peakCost: d.peak != null && pk != null ? d.peak * pk / 100 : null, offCost: d.off != null && op != null ? d.off * op / 100 : null,
     standing: sc != null ? sc / 100 : null, earned: d.exp != null && ex != null ? d.exp * ex / 100 : null, worth: d.self != null && pk != null ? d.self * pk / 100 : null });
+}
+// one day from meter-daily.json: only a meter whose readings for the whole day are in (gas often arrives a day late)
+function meterDay(ds, en) {
+  const r = ((S.meter || {}).days || {})[ds], o = {}; if (!r) return o;
+  const hh = k => (Array.isArray(r[k]) ? r[k] : []).filter(x => Array.isArray(x) && x.length === 2 && isFinite(x[0]) && isFinite(x[1]) && x[1] >= 0);
+  for (const k of ['elec', 'gas']) { const v = hh(k); if (!v.length || !(r.done || {})[k]) continue;
+    o[k] = { tot: sum(v, x => x[1]), hh: v, off: k === 'elec' ? sum(v.filter(([m]) => inOff(m, en.elec)), x => x[1]) : null }; }
+  return o;
 }
 // Car charging, worked out from the same figures (no car sign-in needed). The battery's grid top-up is measured separately by the
 // solar app, so it is never counted here. A car shows as the meter reading over CAR_W for two or more 20-minute readings (the battery
@@ -2217,6 +2232,27 @@ function addCar(d, all, days, en) {
   d.car = car; d.carPeak = car * (1 - cheap);
   d.carCost = pk != null ? (car * cheap * op + d.carPeak * pk) / 100 : null;
   return d;
+}
+// Gas, from the smart meter via Bright: kWh and cost at the gas tariff in force each day (unit rate + standing charge)
+function gasHtml(list, t, view) {
+  if (!S.meter) return '';
+  const known = list.filter(d => d.gas != null), when = { day: 'this day', week: 'this week', month: 'this month', year: 'this year' }[view];
+  const head = r => `<section class="panel gas-sec" aria-labelledby="gas-h"><div class="panel-h"><h3 id="gas-h">Gas</h3><span class="right">Smart meter</span></div>${r}</section>`;
+  if (!known.length) return head(`<div class="empty">No gas readings for ${when} yet. Bright usually has them a day or two later.</div>`);
+  const tot = t.gasCost != null || t.gasStd != null ? (t.gasCost || 0) + (t.gasStd || 0) : null;
+  let o = `<div class="car-top"><span class="val">${tot != null ? esc(money(tot)) : '—'}</span><span class="muted">${esc(kwh1(t.gas))}${t.gasCost != null ? ` · ${esc(money(t.gasCost))} used` : ''}${t.gasStd != null ? ` + ${esc(money(t.gasStd))} standing` : ''}${view !== 'day' && known.length ? ` · ${esc(kwh1(t.gas / known.length))} a day on average` : ''}</span></div>`;
+  if (view === 'day') { // the day hour by hour
+    const hr = Array(24).fill(0); (known[0].gasHh || []).forEach(([m, v]) => { hr[Math.min(23, Math.floor(m / 60))] += v; });
+    const mx = Math.max(0.05, ...hr);
+    o += `<div class="gas-bars" role="img" aria-label="Gas used each hour">${hr.map((v, h) => `<span title="${String(h).padStart(2, '0')}:00–${String(h + 1).padStart(2, '0')}:00: ${esc(kwh1(v))}"><i style="height:${(v / mx * 100).toFixed(1)}%"></i></span>`).join('')}</div>
+      <div class="gas-ax"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>`;
+  } else {
+    const each = view === 'year' ? [...new Set(known.map(d => d.ds.slice(0, 7)))].map(m => Object.assign(solTotal(known.filter(d => d.ds.startsWith(m))), { lab: fmtDate(m + '-01', { month: 'long' }), go: ['month', m + '-01'] }))
+      : known.map(d => Object.assign({}, d, { lab: fmtDate(d.ds, { weekday: 'short', day: 'numeric', month: 'short' }), go: ['day', d.ds] }));
+    o += `<div class="tbl-wrap"><table class="hist"><thead><tr><th>${view === 'year' ? 'Month' : 'Day'}</th><th class="num">kWh</th><th class="num">Cost</th></tr></thead><tbody>${each.slice().reverse().map(x => `<tr><td class="nowrap"><button type="button" class="link-btn" data-act="sol-open" data-w="${x.go[0]}" data-v="${esc(x.go[1])}">${esc(x.lab)}</button></td><td class="num">${esc(x.gas.toFixed(1))}</td><td class="num">${x.gasCost != null || x.gasStd != null ? esc(money((x.gasCost || 0) + (x.gasStd || 0))) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  const en = enDoc().energy;
+  return head(o + `<p class="hint">${en.gas.unit == null ? 'Add your gas unit rate and standing charge in Home › Energy tariffs for the cost. ' : ''}Half-hourly readings from your gas smart meter, through Bright.${known.length < list.length ? ' Days whose gas readings aren\'t all in yet are left out.' : ''}</p>`);
 }
 // more than this at the peak rate in a day (averaged over the period) is flagged: a normal day here is well under 1 kWh,
 // so it means something big, like the car or battery charging, ran in peak hours
@@ -2245,9 +2281,9 @@ function carHtml(list, t, view, last) {
     : `<div class="empty">No car charging ${when}.${last ? `<br>Last charged <button type="button" class="link-btn" data-act="sol-open" data-w="day" data-v="${esc(last.ds)}">${esc(fmtDate(last.ds, { weekday: 'long', day: 'numeric', month: 'long' }))}</button>: ${esc(last.car.toFixed(1))} kWh${last.carCost != null ? `, ${esc(money(last.carCost))}` : ''}.` : ''}</div>`}
     <p class="hint">Grid power only, and already included in the electricity cost above. The battery's overnight charge is measured separately, so it isn't counted here. Other heavy use while the car charges would be counted as car.${known.length < list.length ? ' Some days have no 20-minute readings, so they are left out.' : ''}</p></section>`;
 }
-const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'self', 'peakCost', 'offCost', 'standing', 'earned', 'worth', 'car', 'carCost', 'carPeak'];
+const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'self', 'peakCost', 'offCost', 'standing', 'earned', 'worth', 'car', 'carCost', 'carPeak', 'gas', 'gasCost', 'gasStd'];
 function solTotal(list) {
-  const t = { days: list.length, est: list.some(d => d.est) };
+  const t = { days: list.length, est: list.some(d => d.est), meter: list.filter(d => d.meter).length };
   for (const k of SOL_SUM) { const v = list.filter(d => d[k] != null); t[k] = v.length ? sum(v, d => d[k]) : null; }
   t.net = [t.peakCost, t.offCost, t.standing].some(v => v != null) ? (t.peakCost || 0) + (t.offCost || 0) + (t.standing || 0) - (t.earned || 0) : null;
   return t;
@@ -2393,12 +2429,16 @@ function solarFeedHtml() {
   }
   if (buckets) o += solChart(buckets, unit, { noGen: view === 'day', car: view === 'day' && list[0].car > 0 });
   if (view === 'day') o += `<p class="hint">Solar isn't shown hour by hour: ${esc(LBL('solar'))} only gives it as a total for the whole day${t.gen != null ? ` (this day <b>${k1(t.gen)}</b>: ${esc(LBL('solar'))} panels ${k1(t.bat)}, ${esc(LBL('roof'))} ${k1(t.roof)})` : ''}. Pick Week or Month to see solar day by day.</p>`;
+  o += gasHtml(list, t, view);
   o += carHtml(list, t, view, t.car ? null : lastCar(f.days, days, from, en));
   o += homeBar(t);
   // 3) a few plain-English points
   const notes = [];
   if (t.chg != null || t.dis != null) notes.push(`Battery charged <b>${k1(t.chg)}</b>${t.gridBat != null ? ` (${k1(t.gridBat)} of it from the grid)` : ''} and gave back <b>${k1(t.dis)}</b>${t.expBat ? ` (${k1(t.expBat)} of it exported)` : ''}`);
   if (t.worth != null && t.worth > 0) notes.push(`Solar you kept was worth about <b>${esc(money(t.worth))}</b> at the peak rate, plus <b>${esc(money(t.earned || 0))}</b> from export`);
+  if (t.net != null && t.gas != null) notes.push(`Electricity and gas together: <b>${esc(money(t.net + (t.gasCost || 0) + (t.gasStd || 0)))}</b>${t.days > 1 ? `, <b>${esc(money((t.net + (t.gasCost || 0) + (t.gasStd || 0)) / t.days))}</b> a day` : ''}`);
+  if (t.meter) notes.push(t.meter === t.days ? 'Grid import is from your electricity smart meter (half-hourly, through Bright): the same figures your supplier bills'
+    : `Grid import is from your electricity smart meter for <b>${t.meter} of ${t.days} days</b>; the rest from the ${esc(LBL('solar'))} app until Bright has them`);
   if (t.days > 1 && t.net != null) notes.push(`Average <b>${esc(money(t.net / t.days))}</b> a day over ${t.days} days`);
   if (en.elec.peak == null || en.exp.rate == null) notes.push(`Add your rates in <a href="#home" class="link-btn" data-act="go-pick" data-r="home" data-p="home" data-k="b:energy" data-c="home-energy">Home › Energy tariffs</a> for the costs`);
   if (!en.elec.offStart && !en.elec.offStart2) notes.push('Add your off-peak hours in Home › Energy tariffs to split import into peak and off-peak');
@@ -2406,6 +2446,15 @@ function solarFeedHtml() {
   o += `<p class="hint">Costs are estimates from your rates in Home › Energy tariffs, including the standing charge and less export earnings. The figures come from the ${esc(LBL('solar'))} app each morning; the battery's own app stays in control of it.</p>`;
   // 4) every figure, folded away
   return o + solRawHtml(list.map(d => Object.assign(d, { net: solTotal([d]).net })), f.columns);
+}
+function meterStatusBanner() {
+  const st = S.meterStatus; if (!st || st.ok !== false) return '';
+  const ek = String(st.error || '').replace(/^[a-z]+-/, '');
+  const why = ek === 'setup' ? 'the Bright sign-in isn\'t saved yet. Add the BRIGHT_USERNAME and BRIGHT_PASSWORD secrets to the balance-feed repo on GitHub.'
+    : ek === 'login' ? 'Bright didn\'t accept the sign-in. If you changed your Bright password, update the BRIGHT_PASSWORD secret in the balance-feed repo on GitHub.'
+    : ek === 'meters' ? 'Bright has no meter readings for this account yet.'
+    : `it hit a problem (${esc(st.message || st.error || 'unknown')}).`;
+  return `<div class="banner" role="status"><b>Smart meter readings didn't update ${st.ranAt ? esc(fmtDate(st.ranAt.slice(0, 10))) : ''}:</b> ${why}</div>`;
 }
 function solarStatusBanner() {
   const st = S.solarStatus, f = S.solarFeed;
@@ -2456,7 +2505,7 @@ function viewSolar() {
   }
   const feed = S.solarFeed && Object.keys(S.solarFeed.days || {}).length, manual = ((S.home && S.home.solar && S.home.solar.readings) || []).length;
   let o = `<div class="monthbar"><h2>Solar</h2>${feed ? '' : '<button class="btn small primary" style="margin-left:auto" data-act="sol-add">Add reading</button>'}</div>`;
-  o += solarStatusBanner();
+  o += solarStatusBanner() + meterStatusBanner();
   if (feed) {
     o += solarFeedHtml();
     if (manual) o += `<section class="panel${collCls('sol-man')}"><div class="panel-h">${collH('sol-man', 'Manual meter readings', `${manual} reading${manual === 1 ? '' : 's'}`)}</div><div class="coll-body">${solarManual()}<button class="btn small" data-act="sol-add">Add reading</button></div></section>`;
