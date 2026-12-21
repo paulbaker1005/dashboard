@@ -3011,7 +3011,7 @@ function calSettingsHtml() { // in Settings (the cog): how the alerts work, and 
       <li>Alerts show in the <b>bell</b> and the <b>Due</b> bar: from <b>1 week before</b>, <b>the day before</b> or <b>on the day</b>, as set on each event.</li>
       <li>Nothing is sent to phones, and no push or email.</li></ol>
     <form class="cal-people" id="cal-people-form" autocomplete="off"><label for="cal-people">Family members <span class="muted">(names, separated by commas)</span></label>
-      <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Paul, Siobhan"><button type="submit" class="btn small">Save</button></div>
+      <div class="cal-qa-row"><input id="cal-people" maxlength="200" value="${esc(p.join(', '))}" placeholder="e.g. Alex, Sam"><button type="submit" class="btn small">Save</button></div>
       ${p.length ? `<div class="cal-legend">${p.map(n => `<span class="cal-tag ${calColour([n])}">${esc(n)}</span>`).join('')}<span class="cal-tag cp-all">Everyone</span></div>` : ''}</form>
     <div class="pop-acts"><button type="button" class="btn" data-act="calset-close">Close</button></div></div>`;
 }
