@@ -3304,8 +3304,8 @@ function holDetail(t) {
       <button type="button" class="btn small${p.paid ? '' : ' primary'}" data-act="hol-paid" data-id="${esc(t.id)}" data-p="${esc(p.id)}">${p.paid ? 'Paid ✓' : 'Mark paid'}</button></div>`; }).join('')}</div>`;
   if (sp) { // day by day
     let days = '', k = sp.start, n = 0;
-    while (k <= sp.end && n++ < 120) { const it = holItemsOn(k, t).filter(x => x.kind !== 'pay');
-      days += `<div class="hol-day${it.length ? '' : ' free'}"><div class="hol-day-h">${esc(calDay(k))}</div><div>${it.length ? it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('') : '<span class="muted">Free day</span>'}</div></div>`;
+    while (k <= sp.end && n++ < 120) { const it = holItemsOn(k, t).filter(x => x.kind !== 'pay'), plan = holShort((t.days || {})[k]);
+      days += `<div class="hol-day${it.length || plan ? '' : ' free'}"><div class="hol-day-h">${esc(calDay(k))}</div><div>${it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('')}${plan ? `<div class="hol-it hol-plan"><span class="cal-t"></span><span>${esc(plan)}</span></div>` : ''}${it.length || plan ? '' : '<span class="muted">Free day</span>'}</div></div>`;
       k = addDays(k, 1); }
     const before = [...new Set((t.flights || []).map(f => holCheckin(f)).filter(c => c && c.date < sp.start).map(c => c.date)), ...new Set((t.parking || []).filter(p => p.inDate && p.inDate < sp.start).map(p => p.inDate)), ...(t.transfers || []).filter(x => x.date && x.date < sp.start).map(x => x.date)];
     for (const b of [...new Set(before)].sort()) { const it = holItemsOn(b, t).filter(x => x.kind !== 'pay'); if (it.length) days = `<div class="hol-day"><div class="hol-day-h">${esc(calDay(b))}</div><div>${it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('')}</div></div>` + days; }
@@ -3340,6 +3340,60 @@ function holOpen(id) {
   setPick('calendar', 'hol:' + id);
   if (route() !== 'calendar') location.hash = '#calendar'; else render();
 }
+
+/* ---------- QR code (byte mode, error correction M, versions 1–10, up to 213 characters), drawn as SVG. Built here so nothing is fetched. ---------- */
+const QR = (() => {
+  const EC = [null, [10, [[1, 16]]], [16, [[1, 28]]], [26, [[1, 44]]], [18, [[2, 32]]], [24, [[2, 43]]], [16, [[4, 27]]], [18, [[4, 31]]], [22, [[2, 38], [2, 39]]], [22, [[3, 36], [2, 37]]], [26, [[4, 43], [1, 44]]]];
+  const ALIGN = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+  const mul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= ((y >>> i) & 1) * x; } return z & 255; };
+  function rsDiv(deg) { const r = new Array(deg).fill(0); r[deg - 1] = 1; let root = 1; for (let i = 0; i < deg; i++) { for (let j = 0; j < deg; j++) { r[j] = mul(r[j], root); if (j + 1 < deg) r[j] ^= r[j + 1]; } root = mul(root, 2); } return r; }
+  function rsRem(data, deg) { const dv = rsDiv(deg), r = new Array(deg).fill(0); for (const b of data) { const f = b ^ r.shift(); r.push(0); for (let i = 0; i < deg; i++) r[i] ^= mul(dv[i], f); } return r; }
+  function make(text) {
+    const bytes = [...new TextEncoder().encode(text)];
+    let ver = 0, cap = 0;
+    for (let v = 1; v <= 10; v++) { cap = EC[v][1].reduce((a, [n, d]) => a + n * d, 0); if (4 + (v < 10 ? 8 : 16) + 8 * bytes.length <= cap * 8) { ver = v; break; } }
+    if (!ver) return null;
+    const bits = [], put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+    put(4, 4); put(bytes.length, ver < 10 ? 8 : 16); for (const b of bytes) put(b, 8);
+    put(0, Math.min(4, cap * 8 - bits.length)); while (bits.length % 8) bits.push(0);
+    const data = []; for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+    for (let p = 0; data.length < cap; p ^= 1) data.push(p ? 0x11 : 0xec);
+    const [ecn, groups] = EC[ver], blocks = []; let k = 0;
+    for (const [n, d] of groups) for (let i = 0; i < n; i++) { const blk = data.slice(k, k + d); k += d; blocks.push({ d: blk, e: rsRem(blk, ecn) }); }
+    const cw = [], maxD = Math.max(...blocks.map(b => b.d.length));
+    for (let i = 0; i < maxD; i++) for (const b of blocks) if (i < b.d.length) cw.push(b.d[i]);
+    for (let i = 0; i < ecn; i++) for (const b of blocks) cw.push(b.e[i]);
+    const size = ver * 4 + 17, m = [...Array(size)].map(() => new Array(size).fill(false)), fn = [...Array(size)].map(() => new Array(size).fill(false));
+    const set = (x, y, v) => { m[y][x] = v; fn[y][x] = true; };
+    for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+    for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]]) for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const x = cx + dx, y = cy + dy, dist = Math.max(Math.abs(dx), Math.abs(dy)); if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, dist !== 2 && dist !== 4); }
+    const al = ALIGN[ver], last = al.length - 1;
+    al.forEach((ax, i) => al.forEach((ay, j) => { if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) return; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1); }));
+    const fmt = mask => { const d = mask; let r = d; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537); const b = ((d << 10) | r) ^ 0x5412, g = i => ((b >>> i) & 1) === 1; // level M = 00
+      for (let i = 0; i <= 5; i++) set(8, i, g(i)); set(8, 7, g(6)); set(8, 8, g(7)); set(7, 8, g(8)); for (let i = 9; i < 15; i++) set(14 - i, 8, g(i));
+      for (let i = 0; i < 8; i++) set(size - 1 - i, 8, g(i)); for (let i = 8; i < 15; i++) set(8, size - 15 + i, g(i)); set(8, size - 8, true); };
+    fmt(0);
+    if (ver >= 7) { let r = ver; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1f25); const b = (ver << 12) | r; for (let i = 0; i < 18; i++) { const v = ((b >>> i) & 1) === 1, a = size - 11 + (i % 3), c = Math.floor(i / 3); set(a, c, v); set(c, a, v); } }
+    let i = 0;
+    for (let right = size - 1; right >= 1; right -= 2) { if (right === 6) right = 5;
+      for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) { const x = right - j, up = ((right + 1) & 2) === 0, y = up ? size - 1 - vert : vert;
+        if (!fn[y][x] && i < cw.length * 8) { m[y][x] = ((cw[i >>> 3] >>> (7 - (i & 7))) & 1) === 1; i++; } } }
+    const MASK = [(x, y) => (x + y) % 2 === 0, (x, y) => y % 2 === 0, x => x % 3 === 0, (x, y) => (x + y) % 3 === 0, (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0, (x, y) => (x * y) % 2 + (x * y) % 3 === 0, (x, y) => ((x * y) % 2 + (x * y) % 3) % 2 === 0, (x, y) => ((x + y) % 2 + (x * y) % 3) % 2 === 0];
+    const flip = k => { for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fn[y][x] && MASK[k](x, y)) m[y][x] = !m[y][x]; };
+    const score = () => { let p = 0, dark = 0; const line = get => { let run = 1, s = 0, h = []; for (let a = 0; a < size; a++) { const v = get(a); h.push(v ? 1 : 0); if (a && v === get(a - 1)) { run++; if (run === 5) s += 3; else if (run > 5) s++; } else run = 1; }
+        const str = h.join(''); for (const pat of ['10111010000', '00001011101']) { let q = str.indexOf(pat); while (q >= 0) { s += 40; q = str.indexOf(pat, q + 1); } } return s; };
+      for (let a = 0; a < size; a++) { p += line(b => m[a][b]) + line(b => m[b][a]); }
+      for (let y = 0; y < size - 1; y++) for (let x = 0; x < size - 1; x++) { const c = m[y][x]; if (c === m[y][x + 1] && c === m[y + 1][x] && c === m[y + 1][x + 1]) p += 3; }
+      for (const r of m) for (const c of r) if (c) dark++; p += (Math.ceil(Math.abs(dark * 20 - size * size * 10) / (size * size)) - 1) * 10; return p; };
+    let best = 0, low = Infinity; for (let k = 0; k < 8; k++) { flip(k); fmt(k); const s = score(); if (s < low) { low = s; best = k; } flip(k); }
+    flip(best); fmt(best);
+    return { size, m, ver, mask: best };
+  }
+  function svg(text, px) { const q = make(text); if (!q) return ''; const n = q.size + 8; let d = '';
+    for (let y = 0; y < q.size; y++) for (let x = 0; x < q.size; x++) if (q.m[y][x]) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+    return `<svg class="qr" viewBox="0 0 ${n} ${n}" width="${px}" height="${px}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#0f2537"/></svg>`; }
+  return { make, svg, _rs: rsRem };
+})();
 
 /* ---------- printable itinerary: a preview over the page with its options, printed (or saved as PDF) with the browser's Print.
    Only sections that have something in them are offered, empty columns are left out, and free days in a row
@@ -3378,7 +3432,7 @@ function itinSections(t) { // [key, title] of the sections this holiday has some
 function itinOpts(t) { // payments are only ticked when something is still to pay; other choices are remembered on this device
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(ITIN_KEY) || '{}') || {}; } catch {}
   const secs = {}; for (const [k] of itinSections(t)) secs[k] = k === 'payments' ? holMoney(t).owed > 0 : !(saved.off || []).includes(k);
-  return { secs, prices: !!saved.prices, refs: saved.refs !== false, join: saved.join !== false };
+  return { secs, prices: !!saved.prices, refs: saved.refs !== false, join: saved.join !== false, qr: saved.qr !== false };
 }
 function itinHtml(t) {
   const o = ITIN.o, sp = holSpan(t), m = holMoney(t), on = k => o.secs[k];
@@ -3413,8 +3467,9 @@ function itinHtml(t) {
       for (let k = sp.start, n = 0; k <= sp.end && n < 120; k = addDays(k, 1), n++) ds.push(k);
       for (const d of ds) {
         const it = holItemsOn(d, t).filter(x => x.kind !== 'pay' && x.kind !== 'checkin').map(x => ({ x, s: x.time || (/^Check in/.test(x.text) ? '23:59' : '00:00') })).sort((a, b) => a.s.localeCompare(b.s)).map(a => a.x), where = holWhere(t, d), last = rows[rows.length - 1];
-        if (!it.length && o.join && last && last.free && last.where === where) { last.to = d; continue; }
-        rows.push({ from: d, to: d, where, free: !it.length, html: it.map(x => `<div>${x.time ? `<b>${esc(x.time)}</b> ` : ''}${esc(x.text)}</div>`).join('') });
+        const plan = holShort((t.days || {})[d]), free = !it.length && !plan;
+        if (free && o.join && last && last.free && last.where === where) { last.to = d; continue; }
+        rows.push({ from: d, to: d, where, free, html: it.map(x => `<div>${x.time ? `<b>${esc(x.time)}</b> ` : ''}${esc(x.text)}</div>`).join('') + (plan ? `<div class="itin-plan">${esc(plan)}</div>` : '') });
       }
       return tbl(['Date', 'Location', 'Plan'], rows.map(r => [esc(itinDay(r.from)) + (r.to !== r.from ? `<small>to ${esc(itinDay(r.to))}</small>` : ''), esc(r.where), r.free ? `<span class="itin-free">${r.to !== r.from ? 'Free days' : 'Free day'}</span>` : r.html]));
     },
@@ -3433,42 +3488,53 @@ function itinHtml(t) {
   const who = holTravellers(t).map(x => x.name).join(', ');
   const tiles = [['Trip dates', sp ? `${itinD(sp.start)} – ${itinD(sp.end)}` : '', sp ? `${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}` : ''], ['Destinations', holShort(t.dest) || places.slice(0, 5).join(' • '), ''],
     ['Cruise ship', ship, ''], ['Travellers', who, '']].filter(x => x[1]);
+  const qr = o.qr && ITIN.qr ? QR.svg(ITIN.qr, 84) : '';
   return `<div class="itin-page">
     <header class="itin-band"><h1>${esc(holName(t).toUpperCase())}</h1><p>${esc(['Travel itinerary', sp && `${itinD(sp.start)} – ${itinD(sp.end)}`, ship || holShort(t.dest)].filter(Boolean).join('  |  '))}</p></header>
-    ${tiles.length ? `<div class="itin-tiles">${tiles.map(([a, b, c]) => `<div><i>${esc(a)}</i><b>${esc(b)}</b>${c ? `<small>${esc(c)}</small>` : ''}</div>`).join('')}</div>` : ''}
-    ${secs.map(([k, title], i) => `<section class="itin-sec itin-${k}"><h2><span>${i + 1}.</span> ${esc(title)}</h2>${body[k]()}</section>`).join('')}
+    ${tiles.length || qr ? `<div class="itin-tiles">${tiles.map(([a, b, c]) => `<div><i>${esc(a)}</i><b>${esc(b)}</b>${c ? `<small>${esc(c)}</small>` : ''}</div>`).join('')}${qr ? `<div class="itin-qr">${qr}<span><i>Booking documents</i><small>Scan to open them in OneDrive</small></span></div>` : ''}</div>` : ''}
+    ${secs.map(([k, title], i) => `<section class="itin-sec itin-${k}"><h2>${secs.length > 1 ? `<span>${i + 1}.</span> ` : ''}${esc(title)}</h2>${body[k]()}</section>`).join('')}
     <footer class="itin-foot">Printed ${esc(itinD(todayISO()))}. Check times and booking details with each company before you travel.</footer></div>`;
 }
 function itinPaint() {
   const t = holTrips().find(x => x.id === ITIN.id), box = $('#itin'); if (!t || !box) return;
   const o = ITIN.o;
   box.querySelector('.itin-opts').innerHTML = `<div class="itin-opt-h"><b>Print itinerary</b><span>Only sections with something in them are listed. Untick anything you don't need on paper.</span></div>
-    <div class="itin-chks">${itinSections(t).map(([k, title]) => `<label class="check-row"><input type="checkbox" data-itin-sec="${k}"${o.secs[k] ? ' checked' : ''}> ${esc(title)}</label>`).join('')}</div>
-    <div class="itin-chks">${[['refs', 'Booking refs'], ['prices', 'Prices'], ['join', 'Join free days in a row']].map(([k, l]) => `<label class="check-row"><input type="checkbox" data-itin-o="${k}"${o[k] ? ' checked' : ''}> ${l}</label>`).join('')}</div>
+    <div class="itin-chks">${itinSections(t).map(([k, title]) => `<span class="itin-chk"><label class="check-row"><input type="checkbox" data-itin-sec="${k}"${o.secs[k] ? ' checked' : ''}> ${esc(title)}</label><button type="button" class="link-btn" data-act="itin-only" data-k="${k}" aria-label="Print only ${esc(title)}">only</button></span>`).join('')}<button type="button" class="btn small" data-act="itin-all">Tick all</button></div>
+    <div class="itin-chks">${[['refs', 'Booking refs'], ['prices', 'Prices'], ['join', 'Join free days in a row'], ...(ITIN.qr ? [['qr', 'QR code to the booking documents']] : [])].map(([k, l]) => `<label class="check-row"><input type="checkbox" data-itin-o="${k}"${o[k] ? ' checked' : ''}> ${l}</label>`).join('')}</div>
     <div class="itin-btns"><button type="button" class="btn primary" data-act="itin-print">Print or save as PDF</button><button type="button" class="btn" data-act="itin-close">Close</button></div>`;
   box.querySelector('.itin-paper').innerHTML = itinHtml(t);
 }
 function itinOpen(id) {
   const t = holTrips().find(x => x.id === id); if (!t) return;
-  ITIN.id = id; ITIN.o = itinOpts(t);
+  ITIN.id = id; ITIN.o = itinOpts(t); ITIN.qr = null;
+  holDocsUrl(t).then(u => { if (u && ITIN.id === id && QR.make(u)) { ITIN.qr = u; itinPaint(); } }, () => {});
   let box = $('#itin');
   if (!box) { box = document.createElement('div'); box.id = 'itin'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Print itinerary'); box.innerHTML = '<div class="itin-opts"></div><div class="itin-paper"></div>'; document.body.appendChild(box); }
   box.hidden = false; box.scrollTop = 0; document.body.classList.add('itin-on'); itinPaint(); box.querySelector('[data-act="itin-print"]').focus();
 }
+// the OneDrive web address of the folder holding a holiday's booking documents (the first document's folder), for the printed QR code
+async function holDocsUrl(t) {
+  const f = (t.files || []).find(x => x.driveId && x.id && !goneIds.has(x.id)); if (!f || S.mode !== 'graph') return null;
+  const a = await gfetch(`${GRAPH}/drives/${encodeURIComponent(f.driveId)}/items/${encodeURIComponent(f.id)}?$select=parentReference`); if (!a.ok) return null;
+  const p = (await a.json()).parentReference || {}; if (!p.id) return null;
+  const b = await gfetch(`${GRAPH}/drives/${encodeURIComponent(p.driveId || f.driveId)}/items/${encodeURIComponent(p.id)}?$select=webUrl`); if (!b.ok) return null;
+  const u = (await b.json()).webUrl; return /^https:\/\//.test(u || '') ? u : null;
+}
 function itinClose() { const b = $('#itin'); if (b) b.hidden = true; document.body.classList.remove('itin-on'); ITIN.id = null; }
-function itinSave() { const o = ITIN.o; try { localStorage.setItem(ITIN_KEY, JSON.stringify({ off: Object.keys(o.secs).filter(k => !o.secs[k] && k !== 'payments'), prices: o.prices, refs: o.refs, join: o.join })); } catch {} }
+function itinSave() { const o = ITIN.o; if (o.one) return; try { localStorage.setItem(ITIN_KEY, JSON.stringify({ off: Object.keys(o.secs).filter(k => !o.secs[k] && k !== 'payments'), prices: o.prices, refs: o.refs, join: o.join, qr: o.qr })); } catch {} }
 document.addEventListener('change', e => { const el = e.target; if (!el.closest || !el.closest('#itin') || !ITIN.o) return;
   if (el.dataset.itinSec) ITIN.o.secs[el.dataset.itinSec] = el.checked; else if (el.dataset.itinO) ITIN.o[el.dataset.itinO] = el.checked; else return;
-  itinSave(); const t = holTrips().find(x => x.id === ITIN.id); if (t) $('#itin .itin-paper').innerHTML = itinHtml(t); });
+  ITIN.o.one = false; itinSave(); const t = holTrips().find(x => x.id === ITIN.id); if (t) $('#itin .itin-paper').innerHTML = itinHtml(t); });
 document.addEventListener('click', e => { const el = e.target.closest('[data-act^="itin-"]'); if (!el) return;
   if (el.dataset.act === 'itin-open') itinOpen(el.dataset.id); else if (el.dataset.act === 'itin-close') itinClose();
+  else if (el.dataset.act === 'itin-only' || el.dataset.act === 'itin-all') { for (const k of Object.keys(ITIN.o.secs)) ITIN.o.secs[k] = el.dataset.act === 'itin-all' || k === el.dataset.k; ITIN.o.one = el.dataset.act === 'itin-only'; itinPaint(); }
   else if (el.dataset.act === 'itin-print') { const t = holTrips().find(x => x.id === ITIN.id), was = document.title; if (t) document.title = holName(t) + ' itinerary'; window.print(); document.title = was; } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('itin-on')) { e.stopImmediatePropagation(); itinClose(); } }, true);
 
 /* ---------- the form ---------- */
-function holBlank() { return { id: null, name: '', dest: '', colour: holNextColour(), who: [], start: '', end: '', notes: '', bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], cars: [], excursions: [], payments: [] }; }
+function holBlank() { return { id: null, name: '', dest: '', colour: holNextColour(), who: [], start: '', end: '', notes: '', bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], cars: [], excursions: [], payments: [], days: {} }; }
 function holNextColour() { const used = holTrips().map(t => +t.colour || 0); for (let i = 0; i < HOL_COLS.length; i++) if (!used.includes(i)) return i; return holTrips().length % HOL_COLS.length; }
-function holCopy(t) { const f = JSON.parse(JSON.stringify(t)); for (const k of HOL_LISTS) f[k] = Array.isArray(f[k]) ? f[k] : []; f.who = Array.isArray(f.who) ? f.who : []; return f; }
+function holCopy(t) { const f = JSON.parse(JSON.stringify(t)); for (const k of HOL_LISTS) f[k] = Array.isArray(f[k]) ? f[k] : []; f.who = Array.isArray(f.who) ? f.who : []; f.days = f.days && typeof f.days === 'object' && !Array.isArray(f.days) ? f.days : {}; return f; }
 function holNewForm() { HOL.form = holBlank(); holPaintForm(true); openSheet('hol-sheet'); }
 function holEditForm(id) { const t = holTrips().find(x => x.id === id); if (!t) return; HOL.form = holCopy(t); holPaintForm(false); openSheet('hol-sheet'); }
 const HOL_CO = ['TUI', 'Jet2holidays', 'Jet2', 'easyJet holidays', 'easyJet', 'Ryanair', 'British Airways', 'British Airways Holidays', 'Virgin Atlantic', 'Virgin Holidays', 'loveholidays', 'On the Beach', 'lastminute.com', 'Expedia', 'Booking.com', 'Hotels.com', 'Airbnb', 'Trip.com', 'Kuoni', 'Hays Travel', 'Trailfinders', 'P&O Cruises', 'Royal Caribbean', 'MSC Cruises', 'Celebrity Cruises', 'Princess Cruises', 'Cunard', 'Norwegian Cruise Line', 'Virgin Voyages', 'Marella Cruises', 'Fred. Olsen', 'Holiday Extras', 'APH', 'Purple Parking', 'Airparks', 'Holiday Taxis', 'Hoppa', 'Suntransfers', 'Welcome Pickups', 'Hertz', 'Avis', 'Europcar', 'Enterprise', 'Sixt', 'Goldcar', 'Rentalcars.com', 'Viator', 'GetYourGuide', 'Klook'];
@@ -3518,12 +3584,23 @@ function holPaintForm(isNew) {
     <div class="field"><span class="flab">Who's going</span><div class="cal-who" role="group" aria-label="Who's going">${[...ppl, 'Everyone'].map(n => { const on = n === 'Everyone' ? !f.who.length : f.who.includes(n);
       return `<button type="button" class="cal-tag ${on ? (n === 'Everyone' ? 'cp-all' : calColour([n])) + ' on' : ''}" data-act="hol-who" data-n="${esc(n)}" aria-pressed="${on}">${esc(n)}</button>`; }).join('')}</div></div>
     ${HOL_LISTS.map(holSection).join('')}
+    <details class="hol-sec" data-sec="days" id="hol-days"><summary>Day plans${Object.values(f.days || {}).filter(Boolean).length ? ` <span class="chip">${Object.values(f.days).filter(Boolean).length}</span>` : ''}</summary><div id="hol-days-body"></div></details>
     <div class="field"><label for="hf-notes">Notes</label><textarea id="hf-notes" data-f="notes" rows="3" maxlength="2000" placeholder="e.g. what to pack, things to remember">${esc(f.notes)}</textarea></div>
     <datalist id="hol-cos">${[...new Set([...holTrips().flatMap(t => HOL_LISTS.flatMap(k => (t[k] || []).map(x => x.company))), ...HOL_CO].filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
   for (const d of document.querySelectorAll('#hol-body details.hol-sec')) if (open.has(d.dataset.sec)) d.open = true;
+  holPaintDays(); $('#hol-days').addEventListener('toggle', holPaintDays);
   $('#hol-del').hidden = !f.id; $('#hol-del').dataset.id = f.id || ''; $('#hol-err').hidden = true;
   if (sh) sh.scrollTop = sc;
   holPaintAlerts();
+}
+function holPaintDays() { // one line per day of the holiday, for what you plan to do (shown in the day by day and the printed itinerary)
+  const box = $('#hol-days-body'), f = HOL.form; if (!box || !f || !$('#hol-days').open) return;
+  const sp = holSpan(holClean(f)); f.days = f.days || {};
+  if (!sp) { box.innerHTML = '<p class="note">Add the dates, or a flight or hotel, first.</p>'; return; }
+  let h = '', k = sp.start, n = 0;
+  while (k <= sp.end && n++ < 120) { const id = 'hf-day-' + k, auto = holItemsOn(k, holClean(f)).filter(x => x.kind !== 'pay' && x.kind !== 'checkin').map(x => x.text).join(' · ');
+    h += `<div class="field wide hol-dayplan"><label for="${id}">${esc(calDay(k))}${auto ? ` <small class="muted">${esc(auto.length > 70 ? auto.slice(0, 68) + '…' : auto)}</small>` : ''}</label><input id="${id}" data-f="days.${k}" value="${esc(f.days[k] || '')}" maxlength="300" placeholder="${auto ? 'Anything else planned?' : 'e.g. Old town walking tour, dinner at…'}"></div>`; k = addDays(k, 1); }
+  box.innerHTML = '<p class="note">What you plan to do each day. Bookings above show on their own.</p>' + h;
 }
 function holPaintAlerts() { // the passport check, live as the dates change
   const el = $('#hol-alerts'); if (!el || !HOL.form) return;
@@ -3546,7 +3623,8 @@ function holClean(src) {
   const m = v => { const n = holNum(v); return n == null || n < 0 || n > 1e6 ? '' : String(Math.round(n * 100) / 100); };
   const conv = { date: d, time: holTime, money: m, num: v => { const n = holNum(v); return n == null ? '' : String(Math.max(0, Math.min(720, Math.round(n)))); }, check: v => v === true || v === 'true', select: v => s(v, 60), text: v => s(v), wide: v => s(v, 300) };
   const row = (fields, r) => { const o = { id: s(r.id, 40) || holId('h') }; for (const [k, , type] of fields) o[k] = conv[type](r[k]); return o; };
-  const out = { name: s(src.name, 80), dest: s(src.dest, 80), start: d(src.start), end: d(src.end), notes: s(src.notes, 2000) };
+  const out = { name: s(src.name, 80), dest: s(src.dest, 80), start: d(src.start), end: d(src.end), notes: s(src.notes, 2000), days: {} };
+  if (src.days && typeof src.days === 'object') for (const [k, v] of Object.entries(src.days).slice(0, 400)) if (HOL_ISO.test(k) && s(v, 300)) out.days[k] = s(v, 300); // a plan for each day
   for (const k of HOL_LISTS) { const S_ = HOL_SECT[k];
     out[k] = (Array.isArray(src[k]) ? src[k] : []).filter(r => r && typeof r === 'object').slice(0, 40).map(r => { const o = row(S_.fields, r); if (S_.sub) o.stops = (Array.isArray(r.stops) ? r.stops : []).filter(x => x && typeof x === 'object').slice(0, 60).map(x => row(S_.sub.fields, x)); return o; }); }
   return out;
@@ -3558,6 +3636,7 @@ function holMerge(src) {
   const f = HOL.form, p = holClean(src), n = {};
   for (const k of ['name', 'dest', 'start', 'end']) if (!f[k] && p[k]) f[k] = p[k];
   if (p.notes) f.notes = f.notes ? f.notes + '\n' + p.notes : p.notes;
+  f.days = f.days || {}; for (const [k, v] of Object.entries(p.days)) if (!f.days[k]) f.days[k] = v;
   for (const k of HOL_LISTS) for (const r of p[k]) {
     const key = HOL_KEY[k](r), same = key.replace(/\|/g, '') && f[k].find(x => HOL_KEY[k](x) === key);
     if (same) { for (const [a, v] of Object.entries(r)) if (a !== 'id' && a !== 'stops' && v !== '' && v !== false && (same[a] === '' || same[a] == null)) same[a] = v;
@@ -3576,7 +3655,7 @@ function holAfterRead(n) { holPaintForm(false); holReadMsg(holFoundText(n)); for
 let holReader = null;
 function holLoadReader() { // holiday-read.js: the reader, only fetched the first time it's needed
   if (holReader) return holReader;
-  holReader = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'holiday-read.js?v=2026-12-21a'; s.onload = () => window.HolRead ? ok(window.HolRead) : no(new Error('reader')); s.onerror = () => { holReader = null; no(new Error('reader')); }; document.head.appendChild(s); });
+  holReader = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'holiday-read.js?v=2026-12-21b'; s.onload = () => window.HolRead ? ok(window.HolRead) : no(new Error('reader')); s.onerror = () => { holReader = null; no(new Error('reader')); }; document.head.appendChild(s); });
   return holReader;
 }
 async function holReadText(text) {

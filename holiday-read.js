@@ -168,7 +168,7 @@
     const lineAt = i => { let lo = 0; for (let k = 0; k < at.length; k++) if (at[k] <= i) lo = k; return lo; };
     const win = (i, a, b) => lines.slice(Math.max(0, i - a), i + b + 1).join('\n');
     const firstDate = (i, a, b) => { for (let d = 0; d <= Math.max(a, b); d++) { for (const k of [i + d, i - d]) if (k >= 0 && k < lines.length && (k >= i - a && k <= i + b)) { const x = datesIn(lines[k]); if (x.length) return x[0].iso; } } return ''; };
-    const out = { bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], excursions: [], payments: [] };
+    const out = { bookings: [], flights: [], hotels: [], cruises: [], parking: [], transfers: [], cars: [], excursions: [], payments: [] };
     const refs = refsIn(joined), mainRef = refs[0] ? refs[0].r : '';
 
     // flights: a flight number, with the date, times and airports around it
@@ -188,6 +188,9 @@
         if (ap.length < 2) ap = airportsIn(lines.slice(start, end + 1).join('\n')).map(x => x.c);
         if (!date && !times.length && ap.length < 2) continue;
         const f = { no, date, dep: times[0] || '', arr: times[1] || '', from: ap[0] ? `${CITY(ap[0])} (${ap[0]})` : '', to: ap[1] ? `${CITY(ap[1])} (${ap[1]})` : '', airline: AIRLINES[m[1]] || '', ref: '' };
+        { const cx = lines.slice(start, end + 1).join('\n');
+          const se = /\bseats?\b(?:\s*(?:numbers?|no\.?))?\s*[:\-–]?\s*(\d{1,2}[A-K](?:\s*(?:,|&|and|\/)\s*\d{1,2}[A-K])*)\b/i.exec(cx); if (se) f.seats = se[1].replace(/\s+/g, ' ');
+          const te = /\bterminal\s*:?\s*([A-Z]|\d{1,2}|north|south)\b/i.exec(cx); if (te) f.terminal = te[1].length > 2 ? te[1][0].toUpperCase() + te[1].slice(1).toLowerCase() : te[1].toUpperCase(); }
         if (f.dep && f.arr && f.arr < f.dep && date) { const d = new Date(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8) + 1); f.arrDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
         if (!out.flights.some(x => x.no === f.no && (x.date === f.date || !f.date))) out.flights.push(f);
       }
@@ -241,6 +244,31 @@
       if (c.stops.length < 3) c.stops = [];
       if (c.stops.length) { c.stops[0].arrive = ''; c.stops[c.stops.length - 1].depart = ''; }
       if (c.line || c.ship || c.stops.length) out.cruises.push(c);
+    }
+
+    // bags: usually said once for the whole booking, so it goes on every flight that has none
+    { const bg = /(\d+\s*x\s*\d+\s*kg[^\n,;.]{0,40})|(\d+\s*kg\s+(?:hold|checked)[^\n,;.]{0,30})|((?:hold|checked)\s+(?:luggage|baggage|bags?)\s*[:\-–]\s*[^\n,;.]{2,40})/i.exec(joined);
+      if (bg) for (const f of out.flights) if (!f.bags) f.bags = (bg[1] || bg[2] || bg[3]).trim(); }
+
+    // car hire: pick-up and drop-off with their dates, the car, fuel policy and excess
+    const cco = findCompany(joined, ['car']);
+    if (cco || (joined.match(/\bcar\s*(?:hire|rental)\b|\brental\s*car\b|\bvehicle\s*(?:hire|rental)\b/gi) || []).length >= 2) {
+      const c = { company: cco ? cco.n : '', car: '', pickPlace: '', pickDate: '', pickTime: '', dropPlace: '', dropDate: '', dropTime: '', fuel: '', excess: '', ref: cco ? mainRef : '', contact: '', price: '' };
+      lines.forEach((l, k) => { const nx = lines[k + 1] || '';
+        if (!c.pickDate && /pick[\s-]?up|collect(?:ion)?|start/i.test(l) && !/transfer|parking/i.test(l)) { const d = datesIn(l)[0] || datesIn(nx)[0]; if (d) { c.pickDate = d.iso; c.pickTime = (timesIn(l)[0] || timesIn(nx)[0] || {}).t || ''; } }
+        if (!c.dropDate && /drop[\s-]?off|return|end/i.test(l) && !/transfer|parking|flight/i.test(l)) { const d = datesIn(l)[0] || datesIn(nx)[0]; if (d) { c.dropDate = d.iso; c.dropTime = (timesIn(l)[0] || timesIn(nx)[0] || {}).t || ''; } }
+        let m;
+        if (!c.pickPlace && (m = /pick[\s-]?up\s*(?:location|desk|point|address|branch)\s*[:\-–]\s*(.{3,100})/i.exec(l))) c.pickPlace = m[1].trim();
+        if (!c.dropPlace && (m = /(?:drop[\s-]?off|return)\s*(?:location|desk|point|address|branch)\s*[:\-–]\s*(.{3,100})/i.exec(l))) c.dropPlace = m[1].trim();
+        if (!c.car && (m = /(?:car|vehicle)\s*(?:group|type|class|category|model)?\s*[:\-–]\s*(.{3,60})/i.exec(l)) && !/hire|rental|insurance/i.test(m[1])) c.car = m[1].trim();
+        if (!c.car && /\bor similar\b/i.test(l) && l.length < 70) c.car = l.trim();
+        if (!c.excess && /\bexcess\b/i.test(l) && moneyIn(l + ' ' + nx).length) c.excess = String(moneyIn(l + ' ' + nx)[0].n);
+        if (!c.price && /total|price|paid|cost/i.test(l) && !/excess|deposit/i.test(l) && moneyIn(l).length) c.price = String(moneyIn(l)[0].n);
+      });
+      const fu = /(full\s*(?:to|-)\s*full|full\s*(?:to|-)\s*empty|same\s*(?:to|-)\s*same|pre[\s-]?purchase)/i.exec(joined);
+      if (fu) { const s = fu[1].toLowerCase(); c.fuel = /pre/.test(s) ? 'Pre-purchase' : /same/.test(s) ? 'Same to same' : /empty/.test(s) ? 'Full to empty' : 'Full to full'; }
+      if (!c.pickPlace) { const za = airportsIn(joined); if (za.length && /airport/i.test(joined)) c.pickPlace = CITY(za[0].c) + ' Airport'; }
+      if (c.pickDate) out.cars.push(c);
     }
 
     // parking
