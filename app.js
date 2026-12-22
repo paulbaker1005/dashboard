@@ -3181,10 +3181,10 @@ function bdPanel() {
       ${b.rel || b.group ? `<small>${esc([b.rel, b.group].filter(Boolean).join(' · '))}</small>` : ''}</span></button>
       ${b.address ? `<button type="button" class="btn small bd-copy" data-act="bd-copy" data-id="${esc(b.id)}" aria-label="Copy ${esc(b.name)}'s address">Copy address</button>` : ''}</div>`; };
   const first = shown.slice(0, 8), rest = shown.slice(8);
-  return `<section class="panel"><div class="panel-h"><h3>Birthdays</h3><button type="button" class="btn small" data-act="bd-new">+ Add birthday</button></div>
+  return `<section class="panel home-sec${collCls('cal-bdays')}"><div class="panel-h">${collH('cal-bdays', 'Birthdays', all.length ? String(all.length) : '')}<button type="button" class="btn small" data-act="bd-new">+ Add birthday</button></div><div class="coll-body">
     ${groups.length > 1 ? `<div class="sav-filter bd-filter" role="group" aria-label="Show">${['All', ...groups].map(g => `<button type="button" class="sf${BD.group === g ? ' on' : ''}" data-act="bd-group" data-g="${esc(g)}" aria-pressed="${BD.group === g}">${esc(g)}</button>`).join('')}</div>` : ''}
     ${shown.length ? `<div class="bd-rows">${first.map(row).join('')}</div>${rest.length ? `<details class="hol-past"><summary>Show all (${shown.length})</summary><div class="bd-rows">${rest.map(row).join('')}</div></details>` : ''}`
-      : '<div class="empty">No birthdays yet. Use <b>+ Add birthday</b> to add one.</div>'}</section>`;
+      : '<div class="empty">No birthdays yet. Use <b>+ Add birthday</b> to add one.</div>'}</div></section>`;
 }
 /* ---------- the birthday sheet ---------- */
 function bdFill(f) {
@@ -3429,9 +3429,9 @@ function holPanel() {
       ${m.owed ? `<small class="hol-owe">${esc(money(m.owed))} still to pay${nextPay ? ' · next ' + esc(fmtDate(nextPay.due)) : ''}</small>` : m.hasPays ? '<small class="hol-paid">All paid</small>' : ''}
       ${bad ? '<small class="hol-pp bad">Passport alert</small>' : warn ? '<small class="hol-pp warn">Passport warning</small>' : ''}</span></button>`;
   };
-  return `<section class="panel"><div class="panel-h"><h3>Holidays</h3><button type="button" class="btn small" data-act="hol-new">+ Add holiday</button></div>
+  return `<section class="panel home-sec${collCls('cal-hols')}"><div class="panel-h">${collH('cal-hols', 'Holidays', next.length ? `${next.length} booked` : '')}<button type="button" class="btn small" data-act="hol-new">+ Add holiday</button></div><div class="coll-body">
     ${next.length ? `<div class="hol-cards">${next.map(card).join('')}</div>` : '<div class="empty">No holidays booked yet. Use <b>+ Add holiday</b> to add one, or to read it from a booking email or photo.</div>'}
-    ${past.length ? `<details class="hol-past"><summary>Past holidays (${past.length})</summary><div class="hol-cards">${past.map(card).join('')}</div></details>` : ''}</section>`;
+    ${past.length ? `<details class="hol-past"><summary>Past holidays (${past.length})</summary><div class="hol-cards">${past.map(card).join('')}</div></details>` : ''}</div></section>`;
 }
 
 /* ---------- a holiday's details (the side panel) ---------- */
