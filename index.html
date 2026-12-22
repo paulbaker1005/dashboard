@@ -774,6 +774,11 @@ button.cal-tag{cursor:pointer;min-height:36px;background:var(--surface);color:va
 .hol-bar.s{margin-left:0;width:calc(100% + 5px);border-radius:6px 0 0 6px;box-shadow:inset 3px 0 0 var(--hc)}.hol-bar.e{margin-right:0;width:calc(100% + 5px);border-radius:0 6px 6px 0}.hol-bar.s.e{width:100%;border-radius:6px}
 .cal-cell:nth-child(7n) .hol-bar:not(.e){width:calc(100% + 5px);margin-right:0}
 .hol-ev{box-shadow:inset 3px 0 0 var(--hc)}
+/* bin days (read only): black = general waste, green = recycling; phones show a dot per bin */
+.bn-general{--bn:#111827}.bn-recycling{--bn:#15803D}.bn-food{--bn:#B45309}.bn-garden{--bn:#7C4A2D}.bn-glass{--bn:#0369A1}.bn-other{--bn:#475569}
+.cal-bins{display:block;border-radius:6px;padding:3px 6px;font-size:11px;font-weight:600;line-height:1.3;background:var(--bn);color:#fff;box-shadow:inset 0 0 0 1px var(--line-strong)}.cal-bins i{display:none}
+.bin-up{cursor:default}.cal-up.bin-up i{background:var(--bn);box-shadow:0 0 0 1px var(--line-strong)}
+@media (max-width:699px){.cal-bins{display:flex;gap:3px;justify-content:center;flex-wrap:wrap;padding:0;background:none;box-shadow:none}.cal-bins-t{display:none}.cal-bins i{display:block;width:7px;height:7px;border-radius:50%;background:var(--bn);box-shadow:0 0 0 1px var(--line-strong)}}
 /* birthdays (bd-*): group colours reuse hc3 Family, hc2 Friends, hc6 Work, hc4 Other */
 .bd-ev{box-shadow:inset 3px 0 0 var(--hc)}.bd-ic{vertical-align:-1px;flex:none}
 .bd-rows{display:flex;flex-direction:column;gap:8px}
@@ -1459,6 +1464,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-21f"></script>
+<script src="app.js?v=2026-12-22a"></script>
 </body>
 </html>

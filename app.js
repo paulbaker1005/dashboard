@@ -160,13 +160,14 @@ async function loadFeed(parent) {
     const p = parent || {}; if (!p.driveId || !p.id) return;
     G.parent = p; // the Dashboard folder, for saving the job times you ask for
     const get = name => gfetch(`${GRAPH}/drives/${p.driveId}/items/${p.id}:/${name}:/content`).then(r => r.ok ? r.text() : null, () => null);
-    const [bal, tx, st, sd, ss, ev, sch, want, dl, md, ms] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json'), get('schedule-wanted.json'), get('due-list.json'), get('meter-daily.json'), get('meter-status.json')]);
+    const [bal, tx, st, sd, ss, ev, sch, want, dl, md, ms, bn] = await Promise.all([get(FEED_FILE), get(TX_FILE), get('feed-status.json'), get('solar-daily.json'), get('solar-status.json'), get('ev-status.json'), get('schedule-status.json'), get('schedule-wanted.json'), get('due-list.json'), get('meter-daily.json'), get('meter-status.json'), get('bin-status.json')]);
     const json = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
     S.ev = json(ev) || S.ev; // both cars' battery, from the balance-feed EV job at 7pm
     S.solarFeed = json(sd) || S.solarFeed; // from the balance-feed GitHub job, once a day
     S.solarStatus = json(ss) || S.solarStatus;
     S.meter = json(md) || S.meter; // half-hourly smart meter readings (electricity import, gas) from Bright, saved by the morning job
     S.meterStatus = json(ms) || S.meterStatus;
+    S.bins = json(bn) || S.bins; // the council's bin days, from the balance-feed Bin day job (Thursdays 18:00)
     S.sched = json(sch) || S.sched; // the real job times, read back from cron-job.org by the morning job
     S.schedWant = json(want) || S.schedWant; // the times you asked for in Settings, applied by the next morning run
     const dlj = json(dl); if (dlj && Array.isArray(dlj.items)) G.dueSaved = JSON.stringify(dlj.items);
@@ -2967,6 +2968,16 @@ function calDue() {
   return out;
 }
 
+/* ---------- bin days: read only, from bin-status.json (S.bins, saved by the balance-feed Bin day job each Thursday).
+   Shown in the month and in a day's list only: never in Next 7 days, the bell or the Due bar. The phone alert comes from that job. ---------- */
+const BIN_KINDS = { general: ['Black bin', 'General waste'], recycling: ['Green bin', 'Recycling'], food: ['Food', 'Food waste'], garden: ['Garden', 'Garden waste'], glass: ['Glass', 'Glass'] };
+const binsOn = k => { const d = S.bins && Array.isArray(S.bins.days) ? S.bins.days.find(x => x && x.date === k) : null; return d && Array.isArray(d.bins) ? d.bins.filter(b => typeof b === 'string' && b) : []; };
+const binCls = b => 'bn-' + (Object.hasOwn(BIN_KINDS, b) ? b : 'other');
+const binName = b => Object.hasOwn(BIN_KINDS, b) ? BIN_KINDS[b][0] : b;
+const binText = bs => bs.map((b, i) => i ? binName(b).toLowerCase() : binName(b)).join(', ');
+const binChip = bs => bs.length ? `<span class="cal-bins ${binCls(bs[0])}" title="Bins: ${esc(binText(bs))}"><span class="cal-bins-t">${esc(binText(bs))}</span>${bs.map(b => `<i class="${binCls(b)}"></i>`).join('')}</span>` : '';
+const binRows = bs => bs.map(b => `<div class="cal-up bin-up ${binCls(b)}"><i></i><span><b>${esc(binName(b))}</b><small>${esc(Object.hasOwn(BIN_KINDS, b) ? BIN_KINDS[b][1] : 'Bin')} · bin collection</small></span></div>`).join('');
+
 /* ---------- the page ---------- */
 function calEvBtn(e) {
   return `<button type="button" class="cal-ev ${calColour(e.who)}" data-act="cal-open" data-id="${esc(e.id)}" title="${esc((e.allDay ? '' : e.time + ' ') + e.title)}">${e.allDay ? '' : `<span class="cal-t">${esc(e.time)}</span> `}${esc(e.title)}</button>`;
@@ -2986,9 +2997,9 @@ function viewCalendar() {
   let cells = '';
   for (let i = 0; i < g.n; i++) {
     const k = addDays(g.start, i), d = parseISO(k), ev = calOn(k), out = d.getMonth() !== m;
-    const bh = calBH(k), hi = holItemsOn(k), bd = bdOn(k), chips = [...bd.map(b => bdChip(b, k)), ...hi.map(holChip), ...ev.map(calEvBtn)], nn = ev.length + hi.length + bd.length;
-    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${nn ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${nn ? (nn === 1 ? 'Open ' + esc(ev.length ? ev[0].title : hi.length ? hi[0].text : bdLabel(bd[0], k)) + ' on ' : 'Open the ' + nn + ' things on ') : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}">${d.getDate()}</button>
-      ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${holCell(k, g.start)}${chips.slice(0, 3).join('')}${chips.length > 3 ? `<span class="cal-more">+${chips.length - 3} more</span>` : ''}</div>`;
+    const bh = calBH(k), hi = holItemsOn(k), bd = bdOn(k), chips = [...bd.map(b => bdChip(b, k)), ...hi.map(holChip), ...ev.map(calEvBtn)], nn = ev.length + hi.length + bd.length, bins = binsOn(k);
+    cells += `<div class="cal-cell${out ? ' out' : ''}${calOff(k) ? ' off' : ''}${k === t ? ' today' : ''}${nn ? ' has' : ''}"><button type="button" class="cal-num" data-act="cal-day" data-d="${k}" aria-label="${nn ? (nn === 1 ? 'Open ' + esc(ev.length ? ev[0].title : hi.length ? hi[0].text : bdLabel(bd[0], k)) + ' on ' : 'Open the ' + nn + ' things on ') : bins.length ? 'Open ' : 'Add an event on '}${esc(calFull(k))}${bh ? ', ' + esc(bh) : ''}${bins.length ? ', bins: ' + esc(binText(bins)) : ''}">${d.getDate()}</button>
+      ${bh ? `<span class="cal-bh">${esc(bh)}</span>` : ''}${holCell(k, g.start)}${binChip(bins)}${chips.slice(0, 3).join('')}${chips.length > 3 ? `<span class="cal-more">+${chips.length - 3} more</span>` : ''}</div>`;
   }
   const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   holDrawer();
@@ -3069,14 +3080,16 @@ async function calSave(f) {
 const calDone = (f, verb) => `${verb} ${f.title} on ${calFull(f.date)}${f.allDay ? '' : ' at ' + f.time}.`;
 // a day in the month: one event opens it, several give a list to pick from, none adds a new one on that date
 function calDayClick(k) {
-  const ev = calOn(k), hi = holItemsOn(k), bd = bdOn(k);
+  const ev = calOn(k), hi = holItemsOn(k), bd = bdOn(k), bins = binsOn(k); // a bin day always gives the list (bins are read only)
+  if (!bins.length) {
   if (!ev.length && !hi.length && !bd.length) return calNewForm({ date: k });
   if (ev.length === 1 && !hi.length && !bd.length) return calOpenEvent(ev[0].id);
   if (bd.length === 1 && !ev.length && !hi.length) return bdOpen(bd[0].id);
   if (!ev.length && !bd.length && new Set(hi.map(x => x.t.id)).size === 1 && !PHONE.matches) return holOpen(hi[0].t.id);
+  }
   $('#cal-day-h').textContent = calFull(k) + (calBH(k) ? ' · ' + calBH(k) : '');
   $('#cal-day-add').dataset.d = k;
-  $('#cal-day-list').innerHTML = bd.map(b => bdUp(b, k)).join('') + hi.map(holUp).join('') + ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-pick" data-id="${esc(e.id)}"><i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small></span></button>`).join('');
+  $('#cal-day-list').innerHTML = binRows(bins) + bd.map(b => bdUp(b, k)).join('') + hi.map(holUp).join('') + ev.map(e => `<button type="button" class="cal-up ${calColour(e.who)}" data-act="cal-pick" data-id="${esc(e.id)}"><i></i><span><b>${esc(e.title)}</b><small>${e.allDay ? 'All day' : esc(e.time + (e.end ? '–' + e.end : ''))} · ${esc(e.who.join(', ') || 'Everyone')}</small></span></button>`).join('');
   openSheet('cal-day-sheet');
 }
 document.addEventListener('click', e => {
