@@ -77,7 +77,9 @@ function snapshot() {
 function applyData(d) {
   for (const n of DOCS) if (d && d[n] != null) S[n] = d[n];
   const known = new Set([...DOCS, 'months', 'kind', 'version', 'savedAt', 'exportedAt']);
-  if (d && d.kind === 'household-finances-data') S.extra = Object.fromEntries(Object.entries(d).filter(([k]) => !known.has(k)));
+  const extra = Object.fromEntries(Object.entries(d || {}).filter(([k]) => !known.has(k)));
+  if (d && d.kind === 'household-finances-data') S.extra = extra;
+  else if (d && d.kind === 'household-finances-backup') S.extra = Object.assign({}, S.extra, extra); // a backup brings its on-screen names; an older one without them leaves the current names
   S.paid = (d && d.paid) || S.paid || { months: {} };
   S.months = (d && d.months) || {};
   if (d && d.kind === 'household-finances-data' && !d.bin) S.bin = [];
@@ -4892,7 +4894,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'retry') {
     location.reload();
   } else if (act === 'backup') {
-    const data = JSON.stringify({ kind: 'household-finances-backup', exportedAt: new Date().toISOString(), budget: S.budget, account: S.account, insurance: S.insurance, pensions: S.pensions, paid: S.paid, home: S.home, layout: S.layout, mortgages: S.mortgages, savings: S.savings, cal: S.cal, months: S.months }, null, 1);
+    const data = JSON.stringify(Object.assign(snapshot(), { kind: 'household-finances-backup', exportedAt: new Date().toISOString() }), null, 1);
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
     a.download = `finances-backup-${todayISO()}.json`; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000); toast('Backup downloaded.');
