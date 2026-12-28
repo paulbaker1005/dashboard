@@ -427,25 +427,111 @@ function feedWarn() {
   const B = LBL('bank'), Z = LBL('feed');
   const fix = `Reconnect it in ${Z}: Banking → the ${B} account → Reconnect, then approve in the ${B} app.`;
   if (st && (st.consentExpired === true || st.consentExpired === 'true'))
-    return { short: `Reconnect ${B}`, long: `${Z} says the ${B} connection has expired. ${fix}` };
+    return { tone: 'bad', short: `Reconnect ${B}`, long: `${Z} says the ${B} connection has expired. ${fix}` };
   if (st && st.reauthNeeded === true)
-    return { short: `Reconnect ${B}`, long: `${Z} says ${B} needs you to approve the connection again. ${fix}` };
+    return { tone: 'bad', short: `Reconnect ${B}`, long: `${Z} says ${B} needs you to approve the connection again. ${fix}` };
   const ref = st && /^\d{4}-\d{2}-\d{2}/.test(st.feedRefreshed || '') ? st.feedRefreshed.slice(0, 10) : null;
   const stale = ref ? -daysUntil(ref) : null;
   if (stale != null && stale >= 2)
-    return { short: `Reconnect ${B}`, long: `${Z} hasn't had new data from ${B} since ${fmtDate(ref)}. The connection has probably expired (about every 90 days). ${fix}` };
+    return { tone: 'bad', short: `Reconnect ${B}`, long: `${Z} hasn't had new data from ${B} since ${fmtDate(ref)}. The connection has probably expired (about every 90 days). ${fix}` };
   const ranH = st && st.ranAt ? (Date.now() - Date.parse(st.ranAt)) / 3.6e6 : f ? f.ageH : null;
   if (ranH != null && ranH > 36)
-    return { short: 'Feed not updated', long: `The daily balance-feed job hasn't run since ${fmtDate(isoOf(new Date(Date.now() - ranH * 3.6e6)))}. Check it on GitHub (balance-feed → Actions); GitHub emails you when it fails.` };
+    return { tone: 'bad', short: 'Feed not updated', long: `The daily balance-feed job hasn't run since ${fmtDate(isoOf(new Date(Date.now() - ranH * 3.6e6)))}. Check it on GitHub (balance-feed → Actions); GitHub emails you when it fails.` };
   // the job tries at the first time, then at each retry (see jobTimes) until it works, and only saves a balance once the feed service's refresh has finished that day
   const okDay = st && /^\d{4}-\d{2}-\d{2}/.test(st.lastSuccess || '') ? st.lastSuccess.slice(0, 10) : null;
   const nowD = new Date(), lt = lastTry();
   if (okDay && okDay < todayISO() && nowD.getHours() * 60 + nowD.getMinutes() >= lt.min + 5)
-    return { short: 'Not updated today', long: `${Z} hadn’t finished getting today’s figures from ${B} by the last try at ${lt.text}, so this is the balance from ${fmtDate(okDay)}. Use Update to enter today’s balance by hand, or run the feed again later on GitHub (balance-feed → Actions → Run workflow).` };
+    return { tone: 'warn', short: 'Not updated today', long: `${Z} hadn’t finished getting today’s figures from ${B} by the last try at ${lt.text}, so this is the balance from ${fmtDate(okDay)}. Use Update to enter today’s balance by hand, or run the feed again later on GitHub (balance-feed → Actions → Run workflow).` };
   const left = st && st.consentDaysLeft !== '' && st.consentDaysLeft != null ? Number(st.consentDaysLeft) : NaN;
   if (isFinite(left) && left <= 7)
-    return { short: `Renew in ${left} day${left === 1 ? '' : 's'}`, long: `The ${B} connection in ${Z} runs out in ${left} day${left === 1 ? '' : 's'}. ${fix}` };
+    return { tone: 'warn', short: `Renew in ${left} day${left === 1 ? '' : 's'}`, long: `The ${B} connection in ${Z} runs out in ${left} day${left === 1 ? '' : 's'}. ${fix}` };
   return null;
+}
+/* ---------- data feeds: how fresh each one is, for the labels beside the figures, the Data feeds box and the dot on the cog ---------- */
+const RUNS = 'https://github.com/paulbaker1005/balance-feed/actions/workflows/'; // private: only opens for its owner
+const DAY_LATE = { solar: 2, meter: 4, bins: 8 }; // days behind before it counts as late (the meters are normally up to 3)
+const FUELS = { elec: 'Electricity', gas: 'Gas', exp: 'Export' };
+const isoDay = t => { const d = new Date(t); return isNaN(d) ? null : isoOf(d); };
+const shortWhen = t => { const k = isoDay(t); if (!k) return ''; const n = -daysUntil(k), hm = new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); return n === 0 ? `today ${hm}` : n === 1 ? `yesterday ${hm}` : fmtDate(k, { day: 'numeric', month: 'short' }); };
+// the last day whose readings are all in. Not meter-status's "latest": the days after it are part-filled with zeros
+const meterTo = k => { const m = (S.meter || {}).days || {}; return Object.keys(m).filter(d => (m[d].done || {})[k]).sort().pop() || null; };
+const solarTo = () => Object.keys((S.solarFeed || {}).days || {}).sort().pop() || (S.solarStatus || {}).latestDay || null;
+// days behind, allowing for a morning job that still has tries left today
+function lagDays(iso, st) {
+  const now = new Date(), waiting = !(st && isoDay(st.ranAt) === todayISO()) && now.getHours() * 60 + now.getMinutes() < lastTry().min + 30;
+  return -daysUntil(iso) - (waiting ? 1 : 0);
+}
+const idleH = t => { const n = Date.parse(t || ''); return isNaN(n) ? null : (Date.now() - n) / 3.6e6; };
+const runStep = (wf, how) => `Open the <a href="${RUNS}${wf}.yml" target="_blank" rel="noopener">run page on GitHub</a>, press <b>Run workflow</b>${how || ''}, then the green button. Reopen the dashboard once it has finished.`;
+const secretStep = names => `If its password changed, update ${names} in the balance-feed repo's <a href="${RUNS.replace('actions/workflows/', 'settings/secrets/actions')}" target="_blank" rel="noopener">secrets on GitHub</a>.`;
+function feedList() {
+  if (S.mode !== 'graph') return [];
+  const out = [], add = f => out.push(Object.assign({ tone: '', problem: '', fix: [], data: [] }, f));
+  const notRun = st => { const h = idleH(st && st.ranAt); return h != null && h > 36; };
+  if (S.feed || S.feedStatus) {
+    const st = S.feedStatus || {}, w = feedWarn(), good = st.lastSuccess || (S.feed ? S.feed.last.t : null), url = LBL('feedUrl'), again = w && /^(Reconnect|Renew)/.test(w.short);
+    add({ k: 'bank', name: 'Bank', wf: 'daily', ran: st.ranAt, tone: w ? w.tone : '', chip: w ? w.short : good ? shortWhen(good) : 'no reading yet',
+      data: [good && `Balance from ${shortWhen(good)}`, st.latestTransaction && `newest payment ${fmtDate(String(st.latestTransaction).slice(0, 10), { day: 'numeric', month: 'short' })}`],
+      problem: w ? w.long : '', fix: !w ? [] : [...(again && /^https:\/\//.test(url || '') ? [`Open <a href="${esc(url)}" target="_blank" rel="noopener">${esc(LBL('feed'))}</a> and reconnect the account.`] : []), runStep('daily', ', keep the mode as <b>run</b>')] });
+  }
+  if (S.solarFeed || S.solarStatus) {
+    const st = S.solarStatus, to = solarTo(), late = !to || lagDays(to, st) >= DAY_LATE.solar, ek = st && st.ok === false ? String(st.error || '').replace(/^[a-z]+-/, '') : '';
+    const bad = !!(st && (st.ok === false || notRun(st)));
+    add({ k: 'solar', name: 'Solar', wf: 'daily', ran: st && st.ranAt, tone: bad ? 'bad' : late ? 'warn' : '', chip: `${to ? 'to ' + shortD(to) : 'no days yet'}${bad ? ' · failed' : late ? ' · late' : ''}`,
+      data: [to && `Complete to ${fmtDate(to)}`],
+      problem: st && st.ok === false ? (ek === 'login' ? "It couldn't sign in to the solar system." : ek === 'setup' ? "The solar sign-in isn't saved yet." : `It hit a problem: ${st.message || st.error || 'unknown'}`)
+        : bad ? "The morning job hasn't run for over a day." : late ? 'Yesterday\'s figures should be here by now. Missed days fill in on the next run that works.' : '',
+      fix: !bad && !late ? [] : [...(ek === 'login' || ek === 'setup' ? [secretStep('<b>the solar email and password</b>')] : []), runStep('daily', ', keep the mode as <b>run</b>')] });
+  }
+  if (S.meter || S.meterStatus) {
+    const st = S.meterStatus, ek = st && st.ok === false ? String(st.error || '').replace(/^[a-z]+-/, '') : '', bad = !!(st && (st.ok === false || notRun(st)));
+    const has = Object.keys(FUELS).filter(k => k !== 'exp' || Object.values((S.meter || {}).days || {}).some(d => d && d.exp));
+    const parts = has.map(k => { const to = meterTo(k), late = !to || lagDays(to, st) >= DAY_LATE.meter; return { k, name: FUELS[k], to, late, tone: bad ? 'bad' : late ? 'warn' : '', chip: `${to ? 'to ' + shortD(to) : 'no full day yet'}${bad ? ' · failed' : late ? ' · late' : ''}` }; });
+    const late = parts.filter(p => p.late);
+    add({ k: 'meter', name: 'Smart meter', wf: 'daily', ran: st && st.ranAt, parts, tone: bad ? 'bad' : late.length ? 'warn' : '', chip: bad ? 'failed' : late.length ? 'late' : 'up to date',
+      data: parts.map(p => `${p.name} ${p.to ? 'complete to ' + shortD(p.to) : 'has no full day yet'}`),
+      problem: st && st.ok === false ? (ek === 'login' ? "Bright didn't accept the sign-in." : ek === 'setup' ? "The Bright sign-in isn't saved yet." : ek === 'meters' ? 'Bright has no meter readings for this account yet.' : `It hit a problem: ${st.message || st.error || 'unknown'}`)
+        : bad ? "The morning job hasn't run for over a day." : late.length ? `${late.map(p => p.name).join(' and ')} readings are more than ${DAY_LATE.meter - 1} days behind. Check whether the Bright app has them: if it doesn't, the delay is at the meter or with Bright.` : '',
+      fix: !bad && !late.length ? [] : [...(ek === 'login' || ek === 'setup' ? [secretStep('<b>BRIGHT_USERNAME</b> and <b>BRIGHT_PASSWORD</b>')] : []), runStep('daily', ', keep the mode as <b>run</b>')] });
+  }
+  if (S.ev) {
+    const ev = S.ev, errs = (Array.isArray(ev.errors) ? ev.errors : []).map(String), cars = ((S.insurance || {}).vehicles || []).filter(v => v.ev), due = new Date(), t = jobTimes('ev').first.slice(-1)[0];
+    due.setHours(+t.slice(0, 2), +t.slice(3), 0, 0); if (Date.now() < due.getTime() + 36e5) due.setDate(due.getDate() - 1); // an hour's grace
+    const at = Date.parse(ev.updatedAt || ''), late = !(at >= due.getTime() - 18e5), off = cars.filter(v => errs.some(e => e.startsWith(v.ev) || e.startsWith('fetch-failed'))), bad = off.length > 0 || errs.length > 0;
+    add({ k: 'ev', name: 'Car batteries', wf: 'ev', ran: ev.updatedAt, tone: bad ? 'bad' : late ? 'warn' : '', chip: `checked ${shortWhen(ev.updatedAt) || 'never'}${bad ? ' · failed' : late ? ' · late' : ''}`,
+      data: cars.map(v => { const c = (ev.cars || {})[v.ev]; return c && c.reportedAt ? `${v.owner || v.name || 'Car'} last reported ${shortWhen(c.reportedAt)}` : ''; }),
+      problem: bad ? `Couldn't connect to ${off.length ? off.map(v => v.owner || v.name || 'a car').join(' and ') : 'a car'}. The figures shown are from the last time it worked.` : late ? 'The last evening check is missing.' : '',
+      fix: !bad && !late ? [] : [...(bad ? [secretStep('the matching car sign-in')] : []), runStep('ev') + ' This also sends the battery alert to your phone.'] });
+  }
+  if (S.bins) {
+    const on = S.bins.checkedOn, late = !on || -daysUntil(on) >= DAY_LATE.bins, none = !(Array.isArray(S.bins.days) ? S.bins.days : []).some(d => d && d.date >= todayISO());
+    add({ k: 'bins', name: 'Bins', wf: 'bins', ran: on, day: true, tone: late || none ? 'warn' : '', chip: `checked ${on ? shortD(on) : 'never'}${late ? ' · late' : none ? ' · no dates' : ''}`, data: [none ? 'No coming dates' : `Dates up to ${shortD(S.bins.days.map(d => d.date).sort().pop())}`],
+      problem: late ? "Last week's check is missing. The council may have changed a date since." : none ? 'The council gave no coming dates.' : '',
+      fix: late || none ? [runStep('bins', ', choose the mode <b>update</b> (no phone alert)')] : [] });
+  }
+  return out;
+}
+const TONE_N = { '': 0, warn: 1, bad: 2 }, worstTone = l => l.reduce((a, f) => TONE_N[f.tone] > TONE_N[a] ? f.tone : a, '');
+// the small label beside a fed figure: source, how fresh, and a colour (with words) only when it's late or failed. ks: feed keys or meter parts
+function feedChips(...ks) {
+  if (feedWaiting()) return '';
+  const all = feedList().flatMap(f => f.parts ? [f, ...f.parts] : [f]);
+  return ks.map(k => all.find(f => f.k === k)).filter(Boolean).map(f => `<button type="button" class="src-chip ${f.tone}" data-act="feeds" title="Where this comes from and when it last updated"><i></i><span>${esc(f.name)} · ${esc(f.chip)}</span></button>`).join('');
+}
+const srcRow = (...ks) => { const h = feedChips(...ks); return h ? `<div class="src-row">${h}</div>` : ''; };
+const feedSummary = l => { const bad = l.filter(f => f.tone === 'bad').length, late = l.filter(f => f.tone === 'warn').length; return !l.length ? 'Nothing to show yet' : !bad && !late ? 'All up to date' : [bad && `${bad} need${bad === 1 ? 's' : ''} fixing`, late && `${late} to check`].filter(Boolean).join(', '); };
+function paintFeeds() {
+  const el = $('#feeds-list'); if (!el) return; const l = feedList();
+  $('#feeds-sum').textContent = feedWaiting() ? 'Checking the feeds…' : feedSummary(l) + '.';
+  el.innerHTML = l.map(f => { const w = f.ran ? (f.day ? fmtDate(f.ran) : shortWhen(f.ran)) : 'not known', data = f.data.filter(Boolean);
+    return `<section class="feed-row ${f.tone}"><div class="feed-h"><h4>${esc(f.name)}</h4><span class="chip ${f.tone || 'good'}">${f.tone === 'bad' ? 'Needs fixing' : f.tone === 'warn' ? (f.k === 'bank' ? esc(f.chip) : 'Late') : 'Up to date'}</span></div>
+      <p>Last ran ${esc(w)}${f.wf === 'daily' ? ' · each morning' : f.wf === 'ev' ? ' · each evening' : ' · every Thursday'}</p>${data.length ? `<p>${esc(data.join(' · '))}</p>` : ''}
+      ${f.problem ? `<p class="feed-p">${esc(f.problem)}</p>` : ''}${G.viewer ? '' : f.fix.length ? `<ol>${f.fix.map(x => `<li>${x}</li>`).join('')}</ol>` : `<a class="feed-run" href="${RUNS}${f.wf}.yml" target="_blank" rel="noopener">See its runs on GitHub</a>`}</section>`; }).join('') || '<div class="empty">No data feeds on this device yet.</div>';
+}
+function feedDot() { // a small dot on the cog, only when something is late or has failed
+  const t = feedWaiting() || G.viewer ? '' : worstTone(feedList());
+  document.querySelectorAll('[data-act="gear"]').forEach(b => { b.dataset.feed = t; const s = t ? 'Settings: a data feed needs a look' : 'Settings'; b.setAttribute('aria-label', s); b.title = s; });
+  if ($('#feeds-sheet') && !$('#feeds-sheet').hidden) paintFeeds();
 }
 // your own file lives at the fixed address; a shared file is remembered once you've opened it
 async function locateOwnFile() {
@@ -700,7 +786,7 @@ const ACT_I = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" strok
 function ovAction(late) {
   const row = (tone, title, sub, act, tag, x) => `<li class="act-row ${tone}">${act ? `<button type="button" class="act-main" ${act}>` : '<div class="act-main">'}${ACT_I}<span><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tag ? `<em>${esc(tag)}</em>` : ''}${act ? '</button>' : '</div>'}${x || ''}</li>`;
   const fw = S.mode === 'graph' ? feedWarn() : null, rows = [];
-  if (fw) rows.push(row('bad', fw.short, fw.long, '', ''));
+  if (fw) rows.push(row(fw.tone, fw.short, fw.long, 'data-act="feeds"', ''));
   const due = dueList.filter(needsYou);
   for (const r of due) rows.push(row(r.tone || (r.days < 0 ? 'bad' : 'warn'), r.label, [r.detail, fmtDate(r.date)].filter(Boolean).join(' · '), dueAction(r), r.tag || (r.days >= 0 && r.days > 14 ? '' : dueWhen(r.days)), dueX(r)));
   if (late.length) rows.push(row('warn', late.length === 1 ? `${late[0]}: ${S.txns ? 'not seen in the bank' : 'not ticked'}` : `${late.length} payments ${S.txns ? 'not seen in the bank' : 'not ticked'}`, (late.length === 1 ? '' : late.slice(0, 4).join(', ') + (late.length > 4 ? ` and ${late.length - 4} more` : '') + ' · ') + 'More than 3 days late', 'data-act="ov-ledger"', ''));
@@ -714,7 +800,7 @@ function ovFacts() { // the cars' batteries and the next bins
   const nb = S.bins && Array.isArray(S.bins.days) ? S.bins.days.map(d => d && d.date).filter(d => d >= todayISO() && binsOn(d).length).sort()[0] : null;
   const facts = cars.map(({ v, l }) => `<button type="button" class="ov-fact" data-act="go" data-r="insurance"><span class="ov-fact-n">${esc(v.owner || 'Car')}</span>${l}</button>`).join('')
     + (nb ? `<button type="button" class="ov-fact" data-act="go" data-r="calendar"><span class="ov-fact-n">Next bins</span><span class="ov-bins">${binsOn(nb).map(b => `<i class="${binCls(b)}"></i>`).join('')}<b>${esc(binText(binsOn(nb)))}</b><span class="muted">${nb === todayISO() ? 'today' : daysUntil(nb) === 1 ? 'tomorrow' : esc(calDay(nb))}</span></span></button>` : '');
-  return facts ? `<section class="panel ov-facts" aria-label="Cars and bins">${facts}</section>` : '';
+  return facts ? `<section class="panel ov-facts" aria-label="Cars and bins">${facts}${srcRow(...(cars.length ? ['ev'] : []), ...(nb ? ['bins'] : []))}</section>` : '';
 }
 function ovSoon(soon, wk) { // for information: plain rows, no warning colours
   const later = dueList.filter(r => !needsYou(r) && !((r.kind === 'cal' || r.kind === 'bd') && r.days < 7)); // those are already in the 7 days
@@ -745,7 +831,7 @@ function viewOverview() {
   const wait = feedWaiting(), waitTx = wait && !S.txns, waitBal = wait && !S.feed, upd = '<span class="val wait">Updating…</span>';
   let h = ovCycle(cyc) + `<section class="kpis sticky" aria-label="Key figures">
       <div class="kpi hero"><span class="lab">Balance today</span>${waitBal ? upd : `<span class="val">${bal ? esc(money(bal.value)) : '—'}</span>`}
-        <span class="sub">${waitBal ? '&nbsp;' : bal ? esc(balLine(bal)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn() ? ` <span class="chip warn" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
+        <span class="sub">${waitBal ? '&nbsp;' : bal ? esc(balLine(bal)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && !waitBal && feedWarn() ? ` <button type="button" class="chip act ${feedWarn().tone}" data-act="feeds" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</button>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
       <div class="kpi">${KI('left', 'good')}<span class="lab">Left after bills</span>${waitTx || waitBal ? upd : `<span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span>`}<span class="sub">${waitTx || waitBal ? '&nbsp;' : toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
       <div class="kpi">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span>${waitTx ? `${upd}<span class="sub">&nbsp;</span>` : `<span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span>`}</div>
       <div class="kpi">${KI('trend', 'violet')}<span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
@@ -967,7 +1053,7 @@ function viewInsurance() {
   const ids = `<section class="panel id-docs" aria-labelledby="id-h"><div class="panel-h"><h3 id="id-h">Passports &amp; licences</h3><span class="right">Expiry dates only · reminder 6 months before</span></div>
     <div class="id-grid">${idPeople(ins).map(p => `<div class="id-card"><b class="id-name">${esc(p.name)}</b>
       ${ID_DOCS.map(([f, l]) => { const c = idChip(p[f]); return `<label class="date-f"><span>${l} expires</span><input type="date" data-act="idoc" data-id="${esc(p.id)}" data-f="${f}" value="${esc(p[f] || '')}"><em class="chip ${c[1]}">${esc(c[0])}</em></label>`; }).join('')}</div>`).join('')}</div></section>`;
-  const top = `<div class="monthbar"><h2>Insurance &amp; cars</h2></div>${cards}${ids}`;
+  const top = `<div class="monthbar"><h2>Insurance &amp; cars</h2></div>${cards}${srcRow('ev')}${ids}`;
   if (!tab) return top;
   const key = tab.key, v = tab.v;
   // policies newest first; same start date: the one entered later wins
@@ -2359,7 +2445,6 @@ function solDay(ds, rec, en) {
       expSol: n(a, 'solar_to_grid'), expBat: n(a, 'storage_to_grid'), home: n(a, 'home_usage'),
       solHome: n(a, 'solar_to_home'), batHome: n(a, 'storage_to_home'), chg: n(a, 'storage_charged_energy'), dis: n(a, 'storage_discharged_energy') });
     d.exp = sumN(d.expSol, d.expBat);
-    d.self = sumN(d.solHome, n(a, 'solar_to_storage')); // solar kept rather than exported
   } else { const m = Object.values(rec).find(x => x && typeof x === 'object' && 'meter_import' in x); Object.assign(d, { gen: null, imp: n(m, 'meter_import'), exp: n(m, 'meter_export') }); }
   // peak / off-peak: from the smart meter's half hours when Bright has the whole day; otherwise the share of the day's
   // grid power (solar system's meter, every 20 minutes) that fell in the off-peak hours
@@ -2371,18 +2456,28 @@ function solDay(ds, rec, en) {
     d.off = tot ? d.imp * o / tot : 0;
   } else if (d.imp != null) { d.off = Math.min(d.imp, d.gridBat || 0); d.est = true; } // no curve: the battery's grid top-up counts as off-peak
   d.peak = d.imp == null ? null : Math.max(0, d.imp - (d.off || 0));
+  d.expMeter = false;
+  if (mt.exp) { // the meter's own export for a complete day; the app's battery / solar split is kept, scaled to match it
+    if (d.exp > 0) { const f = mt.exp.tot / d.exp; if (d.expSol != null) d.expSol *= f; if (d.expBat != null) d.expBat *= f; }
+    d.exp = mt.exp.tot; d.expMeter = true;
+  }
   const pk = rateAt(en, 'elec', 'peak', ds), op = rateAt(en, 'elec', 'offpeak', ds) ?? pk, ex = rateAt(en, 'exp', 'rate', ds), sc = rateAt(en, 'elec', 'standing', ds);
   d.gas = d.gasCost = d.gasStd = null; d.gasHh = null;
   if (mt.gas) { const gu = rateAt(en, 'gas', 'unit', ds), gs = rateAt(en, 'gas', 'standing', ds);
     Object.assign(d, { gas: mt.gas.tot, gasHh: mt.gas.hh, gasCost: gu != null ? mt.gas.tot * gu / 100 : null, gasStd: gs != null ? gs / 100 : null }); }
+  // what the solar and battery saved: home use they covered (at the peak rate) + export - the battery's grid charge (off-peak rate)
+  d.avoid = d.solHome != null && d.batHome != null && pk != null ? (d.solHome + d.batHome) * pk / 100 : null;
+  d.chgCost = d.gridBat != null && op != null ? d.gridBat * op / 100 : null;
+  d.gain = d.avoid != null && d.chgCost != null ? d.avoid + (d.exp != null && ex != null ? d.exp * ex / 100 : 0) - d.chgCost : null;
+  d.offSave = d.off != null && pk != null && op != null ? d.off * (pk - op) / 100 : null;
   return Object.assign(d, { peakCost: d.peak != null && pk != null ? d.peak * pk / 100 : null, offCost: d.off != null && op != null ? d.off * op / 100 : null,
-    standing: sc != null ? sc / 100 : null, earned: d.exp != null && ex != null ? d.exp * ex / 100 : null, worth: d.self != null && pk != null ? d.self * pk / 100 : null });
+    standing: sc != null ? sc / 100 : null, earned: d.exp != null && ex != null ? d.exp * ex / 100 : null });
 }
 // one day from meter-daily.json: only a meter whose readings for the whole day are in (gas often arrives a day late)
 function meterDay(ds, en) {
   const r = ((S.meter || {}).days || {})[ds], o = {}; if (!r) return o;
   const hh = k => (Array.isArray(r[k]) ? r[k] : []).filter(x => Array.isArray(x) && x.length === 2 && isFinite(x[0]) && isFinite(x[1]) && x[1] >= 0);
-  for (const k of ['elec', 'gas']) { const v = hh(k); if (!v.length || !(r.done || {})[k]) continue;
+  for (const k of ['elec', 'gas', 'exp']) { const v = hh(k); if (!v.length || !(r.done || {})[k]) continue;
     o[k] = { tot: sum(v, x => x[1]), hh: v, off: k === 'elec' ? sum(v.filter(([m]) => inOff(m, en.elec)), x => x[1]) : null }; }
   return o;
 }
@@ -2412,7 +2507,7 @@ function addCar(d, all, days, en) {
 function gasHtml(list, t, view) {
   if (!S.meter) return '';
   const known = list.filter(d => d.gas != null), when = { day: 'this day', week: 'this week', month: 'this month', year: 'this year' }[view];
-  const head = r => `<section class="panel gas-sec" aria-labelledby="gas-h"><div class="panel-h"><h3 id="gas-h">Gas</h3><span class="right">Smart meter</span></div>${r}</section>`;
+  const head = r => `<section class="panel gas-sec" aria-labelledby="gas-h"><div class="panel-h"><h3 id="gas-h">Gas</h3><span class="right">${feedChips('gas') || 'Smart meter'}</span></div>${r}</section>`;
   if (!known.length) return head(`<div class="empty">No gas readings for ${when} yet. Bright usually has them a day or two later.</div>`);
   const tot = t.gasCost != null || t.gasStd != null ? (t.gasCost || 0) + (t.gasStd || 0) : null;
   let o = `<div class="car-top"><span class="val">${tot != null ? esc(money(tot)) : '—'}</span><span class="muted">${esc(kwh1(t.gas))}${t.gasCost != null ? ` · ${esc(money(t.gasCost))} used` : ''}${t.gasStd != null ? ` + ${esc(money(t.gasStd))} standing` : ''}${view !== 'day' && known.length ? ` · ${esc(kwh1(t.gas / known.length))} a day on average` : ''}</span></div>`;
@@ -2456,9 +2551,9 @@ function carHtml(list, t, view, last) {
     : `<div class="empty">No car charging ${when}.${last ? `<br>Last charged <button type="button" class="link-btn" data-act="sol-open" data-w="day" data-v="${esc(last.ds)}">${esc(fmtDate(last.ds, { weekday: 'long', day: 'numeric', month: 'long' }))}</button>: ${esc(last.car.toFixed(1))} kWh${last.carCost != null ? `, ${esc(money(last.carCost))}` : ''}.` : ''}</div>`}
     <p class="hint">Grid power only, and already included in the electricity cost above. The battery's overnight charge is measured separately, so it isn't counted here. Other heavy use while the car charges would be counted as car.${known.length < list.length ? ' Some days have no 20-minute readings, so they are left out.' : ''}</p></section>`;
 }
-const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'self', 'peakCost', 'offCost', 'standing', 'earned', 'worth', 'car', 'carCost', 'carPeak', 'gas', 'gasCost', 'gasStd'];
+const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'peakCost', 'offCost', 'standing', 'earned', 'avoid', 'chgCost', 'gain', 'offSave', 'car', 'carCost', 'carPeak', 'gas', 'gasCost', 'gasStd'];
 function solTotal(list) {
-  const t = { days: list.length, est: list.some(d => d.est), meter: list.filter(d => d.meter).length };
+  const t = { days: list.length, est: list.some(d => d.est), meter: list.filter(d => d.meter).length, expMeter: list.filter(d => d.expMeter).length, gainDays: list.filter(d => d.gain != null).length };
   for (const k of SOL_SUM) { const v = list.filter(d => d[k] != null); t[k] = v.length ? sum(v, d => d[k]) : null; }
   t.net = [t.peakCost, t.offCost, t.standing].some(v => v != null) ? (t.peakCost || 0) + (t.offCost || 0) + (t.standing || 0) - (t.earned || 0) : null;
   return t;
@@ -2547,6 +2642,31 @@ function solRawHtml(list, cols) {
     <tbody>${rows}</tbody><tfoot><tr><th>Total</th>${keys.map(k => `<td class="num"><b>${c(tot(k))}</b></td>`).join('')}<td class="num"><b>${c(t.off)}</b></td><td class="num"><b>${c(t.peak)}</b></td><td class="num"><b>${t.net != null ? esc(money(t.net)) : '—'}</b></td></tr></tfoot></table></div>
     <p class="hint">kWh, exactly as the ${esc(LBL('solar'))} app's Energy details export (carbon in kg). Off-peak and peak import are split using the smart meter's 20-minute readings and your off-peak hours; cost is the estimate described above.</p></div></section>`;
 }
+// Paid back so far, against the cost typed in "Your system". A date only once there are 12 months of readings: a part year would
+// be mostly winter or mostly summer. all = every day's solDay, oldest first.
+function solPayback(all, cost) {
+  const l = all.filter(d => d.gain != null); if (!l.length) return null;
+  const total = sum(l, d => d.gain), first = l[0].ds, last = l[l.length - 1].ds, o = { total, first, last, days: l.length, ready: addDays(first, 365) };
+  if (!(cost > 0)) return o;
+  o.pct = Math.max(0, total / cost * 100);
+  if (total >= cost) { let s = 0; o.done = l.find(d => (s += d.gain) >= cost).ds; return o; }
+  const yr = l.filter(d => d.ds > addDays(last, -365));
+  if (last >= addDays(first, 364) && yr.length >= 300) { const rate = sum(yr, d => d.gain) / yr.length; o.year = rate * 365; if (rate > 0) o.date = addDays(last, Math.ceil((cost - total) / rate)); }
+  return o;
+}
+function gainHtml(t, title, all) {
+  const cost = Number(((solDoc().solar.system || {}).pay || {}).cost) || 0, p = solPayback(all, cost); if (!p) return '';
+  const m = v => esc(v < 0 ? '−' + money(-v) : money(v)), line = (l, k, v, cls) => `<div class="kl ${cls || ''}"><dt>${l}</dt><dd>${k == null ? '' : esc(kwh1(k))}</dd><dd>${v}</dd></div>`;
+  const pay = !cost ? `<button type="button" class="link-btn" data-act="sol-cost">Add what the system cost</button> to see how much of it is paid back.`
+    : p.done ? `<b>Paid back</b> on ${esc(fmtDate(p.done))}.`
+    : `<b>${p.pct.toFixed(1)}%</b> of ${esc(money(cost, true))} paid back. ${p.date ? `At the last 12 months' rate (${esc(money(p.year, true))} a year) the rest is paid back around <b>${esc(fmtDate(p.date, { month: 'long', year: 'numeric' }))}</b>.` : `A payback date appears once there are 12 months of readings (from ${esc(fmtDate(p.ready))}), so it isn't based on winter or summer alone.`}`;
+  return `<section class="panel gain-sec" aria-labelledby="gain-h"><div class="panel-h"><h3 id="gain-h">Saved by solar and battery</h3><span class="right">Estimate</span></div>
+    <div class="gain-g"><div><span class="muted">${esc(title)}</span><span class="val ${t.gain == null ? '' : t.gain < 0 ? 'neg' : 'pos'}">${t.gain == null ? '—' : m(t.gain)}</span>
+      ${t.gain == null ? '<p class="hint">No figures for this period, or your rates are missing.</p>' : `<dl class="kls">${line('Used at home', (t.solHome || 0) + (t.batHome || 0), m(t.avoid || 0))}${line('Exported', t.exp, m(t.earned || 0))}${line('Charging the battery', t.gridBat, m(-(t.chgCost || 0)))}</dl>`}</div>
+      <div><span class="muted">Since ${esc(fmtDate(p.first))}</span><span class="val ${p.total < 0 ? 'neg' : 'pos'}">${m(p.total)}</span><p class="hint">${m(p.total / p.days)} a day over ${p.days} days.</p>
+      ${cost ? `<div class="progress" role="progressbar" aria-label="Paid back" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, p.pct).toFixed(1)}"><span style="width:${Math.min(100, p.pct).toFixed(1)}%"></span></div>` : ''}<p class="gain-pay">${pay}</p></div></div>
+    <p class="hint">Power you used at home from solar and the battery, priced at the peak rate, plus export, less the battery's grid charge at the off-peak rate. If some of that power was used in off-peak hours, the real saving is a little lower.</p></section>`;
+}
 function solarFeedHtml() {
   const f = S.solarFeed, en = enDoc().energy, days = Object.keys(f.days || {}).sort();
   if (!days.length) return '<div class="empty">The daily job is set up but hasn\'t saved any days yet. It runs each morning.</div>';
@@ -2574,6 +2694,7 @@ function solarFeedHtml() {
     <div class="kpi">${KI('sun', 'amber')}<span class="lab">Solar generated</span><span class="val">${k1(t.gen)}</span>
       ${t.gen != null ? rows(row(`${LBL('solar')} panels`, n2(t.bat)), row(LBL('roof'), n2(t.roof))) : '<span class="sub">Not in the older readings</span>'}</div>
   </section>`;
+  o += gainHtml(t, title, days.map(d => solDay(d, f.days[d], en)));
   // 2) the chart: hours for a day (grid only: the solar system doesn't give solar by the hour), days for a week or month, months for a year
   let buckets, unit;
   if (view === 'day') {
@@ -2610,10 +2731,11 @@ function solarFeedHtml() {
   // 3) a few plain-English points
   const notes = [];
   if (t.chg != null || t.dis != null) notes.push(`Battery charged <b>${k1(t.chg)}</b>${t.gridBat != null ? ` (${k1(t.gridBat)} of it from the grid)` : ''} and gave back <b>${k1(t.dis)}</b>${t.expBat ? ` (${k1(t.expBat)} of it exported)` : ''}`);
-  if (t.worth != null && t.worth > 0) notes.push(`Solar you kept was worth about <b>${esc(money(t.worth))}</b> at the peak rate, plus <b>${esc(money(t.earned || 0))}</b> from export`);
+  if (t.offSave > 0 && t.imp) notes.push(`<b>${Math.round(t.off / t.imp * 100)}%</b> of your grid power was at the off-peak rate: <b>${esc(money(t.offSave))}</b> less than paying the peak rate for it`);
   if (t.net != null && t.gas != null) notes.push(`Electricity and gas together: <b>${esc(money(t.net + (t.gasCost || 0) + (t.gasStd || 0)))}</b>${t.days > 1 ? `, <b>${esc(money((t.net + (t.gasCost || 0) + (t.gasStd || 0)) / t.days))}</b> a day` : ''}`);
   if (t.meter) notes.push(t.meter === t.days ? 'Grid import is from your electricity smart meter (half-hourly, through Bright): the same figures your supplier bills'
     : `Grid import is from your electricity smart meter for <b>${t.meter} of ${t.days} days</b>; the rest from the ${esc(LBL('solar'))} app until Bright has them`);
+  if (t.expMeter) notes.push(`Export is from your smart meter${t.expMeter === t.days ? '' : ` for <b>${t.expMeter} of ${t.days} days</b>; the rest from the ${esc(LBL('solar'))} app`}`);
   if (t.days > 1 && t.net != null) notes.push(`Average <b>${esc(money(t.net / t.days))}</b> a day over ${t.days} days`);
   if (en.elec.peak == null || en.exp.rate == null) notes.push(`Add your rates in <a href="#home" class="link-btn" data-act="go-pick" data-r="home" data-p="home" data-k="b:energy" data-c="home-energy">Home › Energy tariffs</a> for the costs`);
   if (!en.elec.offStart && !en.elec.offStart2) notes.push('Add your off-peak hours in Home › Energy tariffs to split import into peak and off-peak');
@@ -2622,34 +2744,10 @@ function solarFeedHtml() {
   // 4) every figure, folded away
   return o + solRawHtml(list.map(d => Object.assign(d, { net: solTotal([d]).net })), f.columns);
 }
-function meterStatusBanner() {
-  const st = S.meterStatus; if (!st || st.ok !== false) return '';
-  const ek = String(st.error || '').replace(/^[a-z]+-/, '');
-  const why = ek === 'setup' ? 'the Bright sign-in isn\'t saved yet. Add the BRIGHT_USERNAME and BRIGHT_PASSWORD secrets to the balance-feed repo on GitHub.'
-    : ek === 'login' ? 'Bright didn\'t accept the sign-in. If you changed your Bright password, update the BRIGHT_PASSWORD secret in the balance-feed repo on GitHub.'
-    : ek === 'meters' ? 'Bright has no meter readings for this account yet.'
-    : `it hit a problem (${esc(st.message || st.error || 'unknown')}).`;
-  return `<div class="banner" role="status"><b>Smart meter readings didn't update ${st.ranAt ? esc(fmtDate(st.ranAt.slice(0, 10))) : ''}:</b> ${why}</div>`;
-}
-function solarStatusBanner() {
-  const st = S.solarStatus, f = S.solarFeed;
-  if (!st && !f) return '';
-  const latest = st && st.latestDay || (f && Object.keys(f.days || {}).sort().pop());
-  const late = latest ? daysUntil(latest) < -2 : true;
-  if (st && st.ok === false) {
-    const ek = String(st.error || '').replace(/^[a-z]+-/, '');
-    const why = ek === 'login' ? 'it couldn\'t sign in to the solar system. If you changed its password, update the solar password secret in the balance-feed repo on GitHub.'
-      : ek === 'setup' ? 'the solar sign-in isn\'t saved yet. Add the solar email and password secrets to the balance-feed repo on GitHub.'
-      : `it hit a problem (${esc(st.message || st.error || 'unknown')}).`;
-    return `<div class="banner" role="status"><b>Solar figures didn't update ${st.ranAt ? esc(fmtDate(st.ranAt.slice(0, 10))) : ''}:</b> ${why}</div>`;
-  }
-  if (late) return `<div class="banner" role="status"><b>Solar data stops at ${latest ? esc(fmtDate(latest)) : '—'}.</b> The daily GitHub job should add yesterday each morning; check its latest run in the balance-feed repo. Missed days fill in on the next run that works.</div>`;
-  return '';
-}
 function solarSystemHtml() {
   const sy = solDoc().solar.system, r = sy.roof || {}, a = sy.bat || {};
   const sf = (g, f, l, o2 = {}) => { const v = (sy[g] || {})[f];
-    return `<label class="pf"><span>${esc(l)}</span><input ${o2.type === 'date' ? 'type="date"' : o2.num ? 'type="number" inputmode="decimal" min="0" step="0.1"' : `type="text" maxlength="${o2.max || 60}"`}${o2.mono ? ' class="mono-in"' : ''} data-act="sol-f" data-g="${g}" data-f="${f}" value="${esc(v ?? '')}" placeholder="${esc(o2.ph || '—')}" autocomplete="off"></label>`; };
+    return `<label class="pf"><span>${esc(l)}</span><input ${o2.type === 'date' ? 'type="date"' : o2.num ? 'type="number" inputmode="decimal" min="0" step="' + (o2.step || '0.1') + '"' : `type="text" maxlength="${o2.max || 60}"`}${o2.mono ? ' class="mono-in"' : ''} data-act="sol-f" data-g="${g}" data-f="${f}" value="${esc(v ?? '')}" placeholder="${esc(o2.ph || '—')}" autocomplete="off"></label>`; };
   const wchip = iso => iso ? chipH(warrantyChip(iso)) : '';
   const meta = [r.panels, a.panels, a.capacity ? a.capacity + ' kWh battery' : ''].filter(Boolean).join(' · ');
   return `<section class="panel${collCls('sol-sys')}"><div class="panel-h">${collH('sol-sys', 'Your system', meta)}</div><div class="coll-body">
@@ -2666,6 +2764,7 @@ function solarSystemHtml() {
         ${sf('bat', 'installed', 'Installed', { type: 'date' })}${sf('bat', 'warranty', 'Warranty ends', { type: 'date' })}
         <div class="mort-chip">${wchip(a.warranty)}</div></div>
     </div>
+    <div class="pcard sol-pay"><span class="ic-h">Payback</span>${sf('pay', 'cost', 'System cost £', { num: 1, step: '0.01', ph: 'What you paid' })}<p class="hint">Everything you paid for, fitting included. It's compared with what the solar and battery have saved since the readings began.</p></div>
     ${filesHtml('solar', solDoc().solar.files)}<p class="hint">Keep the MCS certificate, warranties and installer paperwork here.</p></div></section>`;
 }
 function viewSolar() {
@@ -2680,7 +2779,7 @@ function viewSolar() {
   }
   const feed = S.solarFeed && Object.keys(S.solarFeed.days || {}).length, manual = ((S.home && S.home.solar && S.home.solar.readings) || []).length;
   let o = `<div class="monthbar"><h2>Solar</h2>${feed ? '' : '<button class="btn small primary" style="margin-left:auto" data-act="sol-add">Add reading</button>'}</div>`;
-  o += solarStatusBanner() + meterStatusBanner();
+  o += srcRow('solar', 'elec', 'gas', 'exp');
   if (feed) {
     o += solarFeedHtml();
     if (manual) o += `<section class="panel${collCls('sol-man')}"><div class="panel-h">${collH('sol-man', 'Manual meter readings', `${manual} reading${manual === 1 ? '' : 's'}`)}</div><div class="coll-body">${solarManual()}<button class="btn small" data-act="sol-add">Add reading</button></div></section>`;
@@ -3176,6 +3275,7 @@ function viewCalendar() {
         <div class="cal-bar"><button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">${DR_PREV}</button><b>${esc(month)}</b><button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">${DR_NEXT}</button>
           <button type="button" class="btn small" data-act="cal-today">Today</button><button type="button" class="btn small cal-new" data-act="hol-new">+ Add holiday</button><button type="button" class="btn primary small" data-act="cal-new">+ Add event</button></div>
         <div class="cal-grid" role="presentation">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w, i) => `<div class="cal-wd${i > 4 ? ' off' : ''}">${w}</div>`).join('')}${cells}</div>
+        ${srcRow('bins')}
       </section>
       <aside class="cal-side">
         <section class="panel"><div class="panel-h"><h3>Next 7 days</h3></div>${calUpcoming(7)}</section>
@@ -4093,7 +4193,7 @@ function render() {
   document.querySelectorAll('#tabs a, #bottomnav a').forEach(a => { const g = a.dataset.r; a.setAttribute('aria-current', GROUP_OF[r] === g ? 'page' : 'false'); a.setAttribute('href', '#' + (GROUP_OF[r] === g ? r : lastSub(g))); });
   placeNav();
   document.body.classList.toggle('hide-vals', valsHidden()); showVals();
-  renderDue();
+  renderDue(); feedDot();
   document.body.classList.toggle('ov-ro', ovLocked());
   const main = $('#main');
   // Keep half-edited budget inputs and focused fields intact when data arrives
@@ -4671,6 +4771,7 @@ function paintPop() {
       ${calSettingsHtml()}
       <div class="pop-sec">Your data</div>
       <div class="pop-acts"><button class="btn" data-act="go" data-r="documents">All documents</button><button class="btn" data-act="backup">Download backup</button><label class="btn" for="import-file">Restore a backup</label>${$('#lock-link') ? `<button class="btn" data-act="lock-link">${esc($('#lock-link').textContent)}</button>` : ''}</div>
+      ${feedList().length ? `<div class="pop-sec">Data feeds</div><button type="button" class="pop-sw" data-act="feeds"><span>${esc(feedWaiting() ? 'Checking…' : feedSummary(feedList()))}<small>When each feed last ran, and how to fix it</small></span><b class="feed-open ${worstTone(feedList())}">Open</b></button>` : ''}
       <div class="pop-sec">Scheduled jobs</div>
       <div class="pop-jobs">${JOBS().map(j => `<div class="pop-job"><span>${esc(j.name)}<small>${esc(j.note)}</small></span><b>${esc(j.times)}</b></div>`).join('')}<small class="pop-jobs-n">UK time. Started by cron-job.org (https://console.cron-job.org/jobs). Use Change times below to move them. Retries (${esc(jobTimes('daily').retries.join(', '))}) stop once that day's figures are saved. ${schedNote()}</small></div>${schedEditor()}
       ${G.account ? '<div class="pop-acts pop-out"><button class="btn danger" data-act="signout">Sign out</button></div>' : ''}`;
@@ -4712,7 +4813,9 @@ document.addEventListener('click', async e => {
   if (act !== 'bell' && act !== 'gear' && railPop && !el.closest('#rail-pop .pop-keep')) closePop();
   const armedNow = () => { const did = el.dataset.did; if (S.armedDelete !== did) { S.armedDelete = did; render(); return false; } S.armedDelete = null; return true; };
   const armedIn = ctx => { if (!ctx.armed) { ctx.armed = true; el.textContent = 'Tap again to delete'; return false; } return true; };
-  if (act === 'ov-ledger') {
+  if (act === 'feeds') {
+    paintFeeds(); openSheet('feeds-sheet');
+  } else if (act === 'ov-ledger') {
     $('#led-h').closest('.panel').scrollIntoView({ behavior: scrollHow(), block: 'start' });
   } else if (act === 'go') {
     location.hash = '#' + el.dataset.r;
@@ -4870,6 +4973,8 @@ document.addEventListener('click', async e => {
     S.solRange = el.dataset.v; render();
   } else if (act === 'sol-key') {
     solToggle(el.dataset.k.split(',')); render();
+  } else if (act === 'sol-cost') {
+    setColl('sol-sys', false); render(); const c = document.querySelector('[data-act="sol-f"][data-f="cost"]'); if (c) { c.scrollIntoView({ behavior: scrollHow(), block: 'center' }); c.focus({ preventScroll: true }); }
   } else if (act === 'sol-view') {
     S.solView = el.dataset.v; render();
   } else if (act === 'sol-at') {
@@ -5154,7 +5259,7 @@ document.addEventListener('change', async e => {
   } else if (t.dataset.act === 'sol-f') {
     const h = solDoc(), f = t.dataset.f, g = t.dataset.g; let v = t.value.trim();
     const box = g ? (h.solar.system[g] = Object.assign({}, h.solar.system[g])) : h.solar.system;
-    if (['size', 'battery', 'capacity'].includes(f) && !(g && f === 'battery')) v = v === '' ? null : Math.max(0, Number(v)); else if (['mcs', 'inverterSn', 'batterySn'].includes(f)) { v = v.toUpperCase(); t.value = v; }
+    if (['size', 'battery', 'capacity', 'cost'].includes(f) && !(g && f === 'battery')) v = v === '' ? null : Math.max(0, Number(v)); else if (['mcs', 'inverterSn', 'batterySn'].includes(f)) { v = v.toUpperCase(); t.value = v; }
     if (v === '' || v == null) delete box[f]; else box[f] = v;
     S.home = h; S.pendingRender = true;
     try { await saveHome(); toast('Saved.'); } catch {}

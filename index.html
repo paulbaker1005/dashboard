@@ -184,6 +184,18 @@ body.ov-ro #main .tick{pointer-events:none;cursor:default}
 .chip.auto{background:var(--accent-soft);color:var(--fg)}
 .chip.act{border:1px solid transparent;display:inline-flex;align-items:center;gap:5px;font:inherit;font-size:11px;font-weight:600}
 .chip.act:hover{border-color:currentColor}
+/* freshness labels, the Data feeds box and the dot on the cog */
+.src-row{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0 0 14px}.ov-facts .src-row{margin:6px 0 0}.cal-month .src-row{margin:0;padding:6px 14px}
+.src-chip{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:4px 0;color:var(--muted);font:inherit;font-size:12px;text-align:left;cursor:pointer}
+.src-chip:hover span{text-decoration:underline;text-underline-offset:3px}.src-chip i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--line-strong)}
+.src-chip.warn{color:var(--warn);font-weight:600}.src-chip.bad{color:var(--bad);font-weight:600}.src-chip.warn i,.src-chip.bad i{background:currentColor}
+[data-act="gear"]{position:relative}[data-act="gear"][data-feed="warn"]::after,[data-act="gear"][data-feed="bad"]::after{content:"";position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--surface)}[data-act="gear"][data-feed="bad"]::after{background:var(--bad)}
+.feed-row{padding:12px 0;border-top:1px solid var(--line);font-size:13px}.feed-h{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:4px}.feed-h h4{margin:0;font-size:15px;font-weight:600}
+.feed-row p{margin:2px 0;color:var(--muted)}.feed-row .feed-p{color:var(--fg);margin:8px 0 4px;overflow-wrap:anywhere}.feed-row ol{margin:6px 0 0;padding-left:20px;display:grid;gap:6px}.feed-row a{color:var(--fg);text-underline-offset:3px}.feed-row .feed-run{display:inline-block;color:var(--muted);padding:4px 0}
+.feed-open.warn{color:var(--warn)}.feed-open.bad{color:var(--bad)}
+.gain-sec{margin-bottom:20px}.gain-g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.gain-g>div>.muted{display:block;font-size:13px}.gain-g .val{font-family:var(--font-display);font-size:26px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.gain-g .progress{margin:10px 0 6px}.gain-pay{margin:6px 0 0;font-size:13px}.sol-pay{margin-top:14px;max-width:460px}
+@media (max-width:700px){.gain-g{grid-template-columns:1fr;gap:16px}}
+@media (max-width:1023px){.src-chip,.feed-row .feed-run,.gain-pay .link-btn{min-height:44px}.feed-row .feed-run{display:flex;align-items:center}.src-row{gap:0 14px}}
 
 /* split bar */
 .split{display:flex;height:14px;border-radius:999px;overflow:hidden;background:var(--surface-2);margin:8px 0 12px}
@@ -1489,6 +1501,16 @@ body.itin-on{overflow:hidden}
   </div>
 </div>
 
+<!-- Data feeds: when each last ran and how to fix it -->
+<div class="sheet-back" id="feeds-sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="feeds-title">
+    <h3 id="feeds-title">Data feeds</h3>
+    <p class="note" id="feeds-sum" role="status"></p>
+    <div id="feeds-list"></div>
+    <div class="sheet-actions"><button type="button" class="btn" data-act="close-sheet">Close</button></div>
+  </div>
+</div>
+
 <!-- The same thing changed on two devices: choose which to keep -->
 <div class="sheet-back" id="choice-sheet" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="choice-title">
@@ -1515,6 +1537,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-28e"></script>
+<script src="app.js?v=2026-12-28f"></script>
 </body>
 </html>
