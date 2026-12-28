@@ -977,10 +977,10 @@ function dueAction(r) {
   if (r.kind === 'cal') return `data-act="cal-open" data-id="${esc(r.calId)}"`;
   if (r.kind === 'hol') return `data-act="hol-open" data-id="${esc(r.tripId)}"`;
   if (r.kind === 'bd') return `data-act="bd-open" data-id="${esc(r.bdId)}"`;
-  if (r.kind === 'docs') return 'data-act="go" data-r="documents"';
+  if (r.kind === 'docs') return 'data-act="docs-view" data-v="done"';
   if (r.kind === 'id') return 'data-act="go" data-r="insurance"';
   if (r.kind === 'nhbc' || r.kind === 'house') return `data-act="go-pick" data-r="property" data-p="property" data-k="${r.kind === 'nhbc' ? 'facts' : 'log'}"`;
-  if (r.kind === 'energy') return 'data-act="go-pick" data-r="home" data-p="home" data-k="b:energy" data-c="home-energy"';
+  if (r.kind === 'energy') return 'data-act="go-pick" data-r="solar" data-p="solar" data-k="b:energy" data-c="home-energy"';
   if (r.kind === 'mortgage') return 'data-act="go" data-r="mortgage"';
   if (r.kind === 'note') return `data-act="go-note" data-id="${esc(r.noteId)}"`;
   if (r.kind === 'savings') return `data-act="go-sav" data-id="${esc(r.savId)}"`;
@@ -1053,7 +1053,7 @@ function viewInsurance() {
   const ids = `<section class="panel id-docs" aria-labelledby="id-h"><div class="panel-h"><h3 id="id-h">Passports &amp; licences</h3><span class="right">Expiry dates only · reminder 6 months before</span></div>
     <div class="id-grid">${idPeople(ins).map(p => `<div class="id-card"><b class="id-name">${esc(p.name)}</b>
       ${ID_DOCS.map(([f, l]) => { const c = idChip(p[f]); return `<label class="date-f"><span>${l} expires</span><input type="date" data-act="idoc" data-id="${esc(p.id)}" data-f="${f}" value="${esc(p[f] || '')}"><em class="chip ${c[1]}">${esc(c[0])}</em></label>`; }).join('')}</div>`).join('')}</div></section>`;
-  const top = `<div class="monthbar"><h2>Insurance &amp; cars</h2></div>${cards}${srcRow('ev')}${ids}`;
+  const top = `<div class="monthbar"><h2>Cover</h2></div>${cards}${srcRow('ev')}${coverDates()}${ids}${subsSection()}`;
   if (!tab) return top;
   const key = tab.key, v = tab.v;
   // policies newest first; same start date: the one entered later wins
@@ -1138,8 +1138,8 @@ const CARD_I = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stro
 const NOTE_I = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6M9 7h3"/></svg>';
 // card grids (Home, Savings, Mortgage): one card per thing; press a card to open its details under the grid, press again to close.
 // One open per tab, kept while the page is open (S.pick[tab]).
-const pickOf = page => (S.pick || {})[page] || null;
-const setPick = (page, k) => { S.pick = Object.assign({}, S.pick, { [page]: k || null }); };
+const pickOf = page => (page === 'insurance' ? S.polTab : (S.pick || {})[page]) || null;
+const setPick = (page, k) => { if (page === 'insurance') { S.polTab = k || null; return; } S.pick = Object.assign({}, S.pick, { [page]: k || null }); };
 const chipH = c => c ? `<span class="chip ${c[1]}">${esc(c[0])}</span>` : '';
 // o: title (text), icon, tag/lines/chips (HTML), big (text), coll (its section's fold key, unfolded on open), handle + sort (drag group and id)
 function pickCard(page, k, o) {
@@ -1495,7 +1495,7 @@ function orphanList() {
 }
 function goCard(t) {
   const [kind, a] = t.split('|');
-  const at = { pol: ['insurance'], item: ['home', 'item:' + a], note: ['home', 'note:' + a, 'note:' + a], svc: ['home', 'b:boiler', 'home-boiler'], energy: ['home', 'b:energy', 'home-energy'], solar: ['solar'],
+  const at = { pol: ['insurance'], item: ['home', 'item:' + a], note: [notePage(((S.home || {}).notes || []).find(n => n.id === a)), 'note:' + a, 'note:' + a], svc: ['property', 'b:boiler', 'home-boiler'], energy: ['solar', 'b:energy', 'home-energy'], solar: ['solar'],
     hplan: ['property', 'facts'], hroom: ['property', 'room:' + a], hjob: ['property', 'log'], hol: ['calendar', 'hol:' + a], mort: ['mortgage', 'loan:' + a], prop: ['mortgage', 'prop:' + a, 'prop:' + a], sav: ['savings', a], line: ['overview'] }[kind];
   if (!at) return;
   if (kind === 'pol') S.polTab = a;
@@ -1505,29 +1505,79 @@ function goCard(t) {
   location.hash = '#' + at[0];
   if (kind === 'line') setTimeout(() => openLine(a), 250);
 }
+// All documents: which page a file belongs to, worked out from its folder (the folders in OneDrive keep their first names)
+const DOC_SECTS = ['Overview', 'Calendar', 'Money', 'Home › House', 'Home › Contents', 'Home › Energy', 'Cover', 'Other folders'];
+function docSection(dir) {
+  const [a, b] = String(dir || '').split('/');
+  if (a === 'Home') return { Boiler: 'Home › House', 'Energy tariffs': 'Home › Energy', Subscriptions: 'Cover' }[b] || 'Home › Contents';
+  return { Overview: 'Overview', Calendar: 'Calendar', Savings: 'Money', Mortgage: 'Money', Property: 'Home › House', Solar: 'Home › Energy', Cover: 'Cover' }[a] || 'Other folders';
+}
+const DOC_RECENT = 30; // days a document counts as recent
 function viewDocs() {
-  const q = (S.docsQ || '').trim().toLowerCase(), hit = (...a) => !q || a.join(' ').toLowerCase().includes(q);
-  const recs = docRecords(), total = recs.reduce((n, [, r]) => n + r.files.length, 0);
-  const rows = recs.flatMap(([t, r]) => { const o = fileOwner(t), where = o ? [...new Set([...o.dir.split('/'), o.label])].join(' › ') : ''; return r.files.map(f => ({ t, r, f, where, done: docDone(t, r, f) })); })
-    .filter(x => hit(x.f.name, x.where)).sort((a, b) => b.done - a.done || String(b.f.added || '').localeCompare(String(a.f.added || '')) || a.f.name.localeCompare(b.f.name));
+  const q = (S.docsQ || '').trim().toLowerCase(), view = S.docsView || 'all', hit = (...a) => !q || a.join(' ').toLowerCase().includes(q);
+  const newest = (a, b) => b.done - a.done || String(b.f.added || '').localeCompare(String(a.f.added || '')) || a.f.name.localeCompare(b.f.name);
+  const cards = docRecords().flatMap(([t, r]) => { const o = fileOwner(t), where = o ? [...new Set([...o.dir.split('/'), o.label])].join(' › ') : ''; return r.files.map(f => ({ t, r, f, where, sect: docSection(o && o.dir), done: docDone(t, r, f), gone: goneIds.has(f.id) })); });
+  const loose = orphanList().map(f => ({ f, loose: true, where: f.path.replace(/\//g, ' › '), sect: docSection(f.path), done: false }));
+  const every = [...cards, ...loose], isNew = x => x.f.added && daysUntil(x.f.added) >= -DOC_RECENT, sects = DOC_SECTS.filter(n => every.some(x => x.sect === n)), sect = sects.includes(S.docsSect) ? S.docsSect : '';
+  const VIEWS = { all: ['All', every], recent: ['Recent', every.filter(isNew)], missing: ['Missing', cards.filter(x => x.gone)], done: ['Can be deleted', cards.filter(x => x.done)], loose: ['Not on a card', loose] };
+  const shown = VIEWS[view][1].filter(x => (!sect || x.sect === sect) && hit(x.f.name, x.where)).sort(newest);
   const meta = (where, f) => esc([where, f.added && fmtDate(f.added), f.size && fmtSize(f.size)].filter(Boolean).join(' · '));
   const link = f => `<a href="${esc(fileHref(f))}" target="_blank" rel="noopener">${esc(f.name)}</a>`;
-  const row = ({ t, r, f, where, done }) => { const d = keepDate(t, r, f), auto = !f.keep && d, ref = `data-t="${esc(t)}" data-fid="${esc(f.id)}"`;
-    return `<li class="doc-row"><div class="doc-main">${link(f)}<small>${meta(where, f)}</small>${goneIds.has(f.id) ? '<em class="chip bad">Not in OneDrive</em>' : done ? `<em class="chip warn">${auto ? 'Warranty ended' : 'Keep-until date passed'}: can be deleted</em>` : ''}</div>
+  const row = x => { const { t, r, f, where, done } = x;
+    if (x.loose) return `<li class="doc-row two loose"><div class="doc-main">${link(f)}<small>${meta(where, f)}</small>${view === 'recent' ? '<em class="chip">Not on a card</em>' : ''}</div><div class="doc-acts"><button type="button" class="btn small" data-act="left-add" data-fid="${esc(f.id)}" aria-label="Add ${esc(f.name)} to a card">Add to a card</button><button type="button" class="btn small danger" data-act="left-del" data-fid="${esc(f.id)}" aria-label="Delete ${esc(f.name)}">Delete</button></div></li>`;
+    const d = keepDate(t, r, f), auto = !f.keep && d, ref = `data-t="${esc(t)}" data-fid="${esc(f.id)}"`;
+    return `<li class="doc-row"><div class="doc-main">${link(f)}<small>${meta(where, f)}</small>${x.gone ? '<em class="chip bad">Not in OneDrive</em>' : done ? `<em class="chip warn">${auto ? 'Warranty ended' : 'Keep-until date passed'}: can be deleted</em>` : ''}</div>
       <label class="doc-keep"><span>${auto ? 'Keep until (warranty)' : f.keep === 'always' ? 'Keep until (no limit)' : 'Keep until'}</span><input type="date" data-act="doc-keep" ${ref} value="${esc(d || '')}" aria-label="Keep ${esc(f.name)} until"></label>
       <div class="doc-acts">${done ? `<button type="button" class="btn small" data-act="doc-always" ${ref}>Keep</button>` : ''}<button type="button" class="btn small" data-act="doc-go" ${ref}>Open card</button><button type="button" class="btn small danger" data-act="doc-del" ${ref} aria-label="Delete ${esc(f.name)}">Delete</button></div></li>`; };
-  const left = orphanList().filter(f => hit(f.name, f.path)), bin = binList();
-  const sec = (id, title, right, body) => `<section class="panel doc-sec" aria-labelledby="${id}"><div class="panel-h"><h3 id="${id}">${title}</h3><span class="right">${right}</span></div>${body}</section>`;
-  const leftBody = S.mode !== 'graph' ? '<div class="empty">Sign in with Microsoft to check the folder.</div>'
+  let n = 0; const list = l => `<ul class="doc-list">${l.map(row).join('')}</ul>`, docs = l => plur(l.length, 'document');
+  const sec = (title, right, body) => `<section class="panel doc-sec" aria-labelledby="doc-h${++n}"><div class="panel-h"><h3 id="doc-h${n}">${title}</h3><span class="right">${right}</span></div>${body}</section>`;
+  const none = why => `<div class="empty">${q || sect ? 'No matches.' : why}</div>`, looseIn = shown.filter(x => x.loose);
+  const wait = S.mode !== 'graph' ? '<div class="empty">Sign in with Microsoft to check the folder.</div>'
     : S.orphansErr ? '<div class="empty">Couldn\'t read the Documents folder. <button type="button" class="link-btn" data-act="docs-retry">Try again</button></div>'
-    : !S.orphans ? '<div class="empty">Checking the Documents folder…</div>'
-    : left.length ? `<ul class="doc-list">${left.map(f => `<li class="doc-row two"><div class="doc-main">${link(f)}<small>${meta(f.path.replace(/\//g, ' › '), f)}</small></div><div class="doc-acts"><button type="button" class="btn small danger" data-act="left-del" data-fid="${esc(f.id)}" aria-label="Delete ${esc(f.name)}">Delete</button></div></li>`).join('')}</ul>`
-    : `<div class="empty">${q ? 'No matches.' : 'None. Every file in the folder belongs to a card.'}</div>`;
-  return `<div class="monthbar"><h2>All documents</h2><input id="docs-q" class="home-search" type="search" placeholder="Search documents" value="${esc(S.docsQ || '')}" aria-label="Search documents"></div>`
-    + sec('doc-h1', 'On your cards', `${total} document${total === 1 ? '' : 's'}`, rows.length ? `<ul class="doc-list">${rows.map(row).join('')}</ul><p class="hint">Nothing is deleted automatically. Once a keep-until date has passed, it shows in Coming up.</p>` : `<div class="empty">${q ? 'No matches.' : 'No documents attached yet.'}</div>`)
-    + sec('doc-h2', 'Not on any card', 'Still in your Documents folder', leftBody)
-    + sec('doc-h3', 'Recently deleted cards', `Kept for ${BIN_DAYS} days`, bin.length ? `<ul class="doc-list">${bin.map(b => `<li class="doc-row two"><div class="doc-main"><b>${esc(b.label)}</b><small>Deleted ${esc(fmtDate(b.at))}${(b.gone || []).length ? ` with ${b.gone.length} document${b.gone.length === 1 ? '' : 's'}` : ''}</small></div><div class="doc-acts"><button type="button" class="btn small" data-act="put-back" data-id="${esc(b.id)}">Put back</button></div></li>`).join('')}</ul>` : '<div class="empty">None.</div>');
+    : !S.orphans ? '<div class="empty">Checking the Documents folder…</div>' : '';
+  const looseSec = () => sec('Not on any card', looseIn.length ? docs(looseIn) : 'Still in your Documents folder', wait || (looseIn.length ? list(looseIn) + '<p class="hint">These are in your Documents folder but no card links to them. Adding one to a card only links it: the file stays where it is.</p>' : none('None. Every file in the folder belongs to a card.')));
+  let body = '';
+  if (view === 'all') {
+    const on = shown.filter(x => !x.loose);
+    body = DOC_SECTS.map(name => { const l = on.filter(x => x.sect === name); return l.length ? sec(esc(name), docs(l), list(l)) : ''; }).join('') || (cards.length && looseIn.length ? '' : sec('On your cards', '', none('No documents attached yet.')));
+    body += looseSec(); const bin = binList();
+    if (!sect && !q) body += sec('Recently deleted cards', `Kept for ${BIN_DAYS} days`, bin.length ? `<ul class="doc-list">${bin.map(b => `<li class="doc-row two"><div class="doc-main"><b>${esc(b.label)}</b><small>Deleted ${esc(fmtDate(b.at))}${(b.gone || []).length ? ` with ${plur(b.gone.length, 'document')}` : ''}</small></div><div class="doc-acts"><button type="button" class="btn small" data-act="put-back" data-id="${esc(b.id)}">Put back</button></div></li>`).join('')}</ul>` : '<div class="empty">None.</div>');
+  } else if (view === 'loose') body = looseSec();
+  else body = sec({ recent: `Added in the last ${DOC_RECENT} days`, missing: 'Missing from OneDrive', done: 'Can be deleted' }[view], shown.length ? docs(shown) : '', shown.length ? list(shown) + (view === 'done' ? '<p class="hint">Nothing is deleted automatically.</p>' : '')
+    : none({ recent: 'Nothing added recently.', missing: 'None. Every document on a card was found in OneDrive.', done: 'None. A document shows here once its keep-until date has passed.' }[view]));
+  return `<div class="monthbar"><h2>All documents</h2><input id="docs-q" class="home-search" type="search" placeholder="Search documents" value="${esc(S.docsQ || '')}" aria-label="Search documents"></div>
+    <div class="doc-bar"><div class="sav-filter" role="group" aria-label="Which documents to show">${Object.entries(VIEWS).map(([k, [l, x]]) => `<button type="button" class="sf${k === view ? ' on' : ''}" data-act="docs-view" data-v="${k}" aria-pressed="${k === view}">${l}${x.length ? ` <span class="doc-n">${x.length}</span>` : ''}</button>`).join('')}</div>
+    <select id="docs-sect" aria-label="Section"><option value="">All sections</option>${sects.map(x => `<option${x === sect ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` + body;
 }
+/* ---------- linking a file that's already in the Documents folder to a card: only the link is saved, the file isn't moved ---------- */
+function linkTargets() { // every card that can hold files
+  const ins = S.insurance || {}, h = S.home || {}, hs = h.house || {}, mo = S.mortgages || {}, out = [];
+  const add = t => { const o = fileOwner(t); if (o) out.push({ t, label: o.label, dir: o.dir, sect: docSection(o.dir) }); };
+  for (const k of ['house', ...(ins.vehicles || []).map(v => v.policyKey).filter(Boolean)]) (ins[k] || []).map((r, i) => ({ r, i })).sort((a, b) => b.r.start.localeCompare(a.r.start)).forEach(x => add(`pol|${k}|${x.i}`));
+  for (const [kind, arr] of [['item', h.items], ['svc', h.services], ['note', h.notes], ['hroom', hs.rooms], ['hjob', hs.jobs], ['mort', mo.items], ['prop', mo.properties], ['sav', (S.savings || {}).accounts], ['hol', S.cal && S.cal.trips], ...(G.viewer ? [] : [['line', (S.budget || {}).items]])])
+    for (const r of arr || []) if (r && r.id) add(`${kind}|${r.id}`);
+  for (const t of ['energy|x', 'solar', 'hplan']) add(t);
+  return out;
+}
+let linkFid = null;
+function openLink(fid) {
+  const f = (S.orphans || []).find(x => x.id === fid); if (!f) return;
+  linkFid = fid; const all = linkTargets(), same = all.filter(x => x.dir === f.path), rest = all.filter(x => !same.includes(x));
+  const opts = l => l.map(x => `<option value="${esc(x.t)}">${esc(x.label)}</option>`).join('');
+  $('#link-name').textContent = f.name;
+  $('#link-to').innerHTML = '<option value="">Choose a card</option>' + (same.length ? `<optgroup label="Same folder as this file">${opts(same)}</optgroup>` : '')
+    + DOC_SECTS.map(n => { const l = rest.filter(x => x.sect === n); return l.length ? `<optgroup label="${esc(n)}">${opts(l)}</optgroup>` : ''; }).join('');
+  $('#link-ok').disabled = true; openSheet('link-sheet');
+}
+$('#link-to').addEventListener('change', e => { $('#link-ok').disabled = !e.target.value; });
+$('#link-ok').addEventListener('click', async () => {
+  const f = (S.orphans || []).find(x => x.id === linkFid), t = $('#link-to').value, o = f && t && fileOwner(t); if (!o) return;
+  linkFid = null; closeSheets();
+  o.obj.files = (o.obj.files || []).filter(x => x.id !== f.id).concat({ id: f.id, driveId: f.driveId, name: f.name, webUrl: f.webUrl, size: f.size, added: f.added || todayISO() });
+  S[o.doc] = o.data; render();
+  const undo = async () => { const u = fileOwner(t); if (!u) return; u.obj.files = (u.obj.files || []).filter(x => x.id !== f.id); if (!u.obj.files.length) delete u.obj.files; S[u.doc] = u.data; render(); try { await saveFin(u.doc); toast('Undone. The file is still in your Documents folder.'); } catch {} };
+  try { await saveFin(o.doc); toast(`Added to ${o.label}.`, false, { label: 'Undo', fn: undo }); } catch {}
+});
 async function setKeep(t, fid, v) {
   const o = fileOwner(t), f = o && (o.obj.files || []).find(x => x.id === fid); if (!f) return;
   if (v) f.keep = v; else if (autoKeep(t, o.obj)) f.keep = 'always'; else delete f.keep;
@@ -2145,6 +2195,7 @@ function noteCard(n) {
         : `<label class="date-f"><span>Company</span><input data-act="note-f" data-id="${esc(n.id)}" data-f="company" value="${esc(n.company || '')}" maxlength="60" placeholder="e.g. TV Licensing" autocomplete="off"></label>`}
         <label class="date-f"><span>${sub ? 'Login or account' : 'Account no.'}</span><input data-act="note-f" data-id="${esc(n.id)}" data-f="account" value="${esc(n.account || '')}" maxlength="60" placeholder="Optional" autocomplete="off"></label>
         <label class="date-f"><span>${sub ? 'Renews or next payment' : 'Expires'}</span><input type="date" data-act="note-f" data-id="${esc(n.id)}" data-f="expiry" value="${esc(n.expiry || '')}"></label>
+        <label class="date-f"><span>Shown under</span><select data-act="note-f" data-id="${esc(n.id)}" data-f="group">${[['other', 'Contents › Other'], ['home', 'Contents › Home'], ['subs', 'Cover › Subscriptions']].map(([v, l]) => `<option value="${v}"${noteGroup(n) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
         ${xc ? `<span class="chip ${xc[1]} note-xc">${esc(xc[0])}</span>` : ''}
       </div>
       <textarea class="note-text" data-act="note-f" data-id="${esc(n.id)}" data-f="text" rows="${Math.min(30, Math.max(3, (n.text || '').split('\n').length + 1))}" maxlength="20000" aria-label="Notes for ${esc(n.name || 'this section')}"
@@ -2152,37 +2203,19 @@ function noteCard(n) {
       ${filesHtml('note|' + n.id, n.files)}
     </div></div>`;
 }
-function viewHome() {
+function viewHome() { // the Contents page
+  const h = S.home || { items: [], services: [], boiler: {} }, q = (S.homeQ || '').toLowerCase();
+  const shown = (h.items || []).filter(i => !q || [i.name, i.brand, i.serial, i.retailer, i.category].some(x => String(x || '').toLowerCase().includes(q)));
+  return `<div class="monthbar"><h2>Contents</h2></div>` + homeSections(h, shown, q);
+}
+// the three cards that come with the page: what each shows (info) and its details (P)
+function builtinParts() {
   const h = S.home || { items: [], services: [], boiler: {} };
-  const items = h.items || [], services = (h.services || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const services = (h.services || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const b = h.boiler || {};
   const next = boilerNext(h), nd = next ? daysUntil(next) : null;
-  const active = items.filter(i => i.warrantyExpiry && daysUntil(i.warrantyExpiry) >= 0);
-  const soon = active.filter(i => daysUntil(i.warrantyExpiry) <= 90);
-  const unreg = active.filter(i => !i.registered);
-  const q = (S.homeQ || '').toLowerCase();
-  const shown = items.filter(i => !q || [i.name, i.brand, i.serial, i.retailer, i.category].some(x => String(x || '').toLowerCase().includes(q)))
-    .sort((a, b) => (a.warrantyExpiry || '9999').localeCompare(b.warrantyExpiry || '9999') || String(a.name).localeCompare(String(b.name)));
   const bchip = nd == null ? ['Not set', ''] : nd < 0 ? ['Overdue', 'bad'] : nd <= 30 ? [`In ${nd} days`, 'warn'] : [`In ${nd} days`, ''];
-
-  let out = `<div class="monthbar"><h2>Home &amp; purchases</h2></div>`;
   const P = {};
-  P.items = `<section class="panel home-sec${collCls('home-items')}"><div class="panel-h">${collH('home-items', 'Purchases &amp; warranties', `${items.length} item${items.length === 1 ? '' : 's'}`)}
-      <input id="home-q" class="home-search" type="search" placeholder="Search items, serials, shops" value="${esc(S.homeQ || '')}" aria-label="Search purchases">
-      <button class="btn small" data-act="item-edit" data-id="">Add item</button></div>
-    <div class="coll-body">${shown.length ? `<div class="tbl-wrap"><table class="hist items-t"><thead><tr><th>Item</th><th>Serial no.</th><th>Retailer</th><th>Purchased</th><th class="num">Price</th><th>Warranty</th><th>Expires</th><th></th></tr></thead><tbody>
-      ${shown.map(i => { const wc = warrantyChip(i.warrantyExpiry); return `<tr>
-        <td><b>${esc(i.name)}</b>${i.brand || i.category ? `<small class="note-s">${esc([i.brand, i.category].filter(Boolean).join(' · '))}</small>` : ''}${rowFiles('item|' + i.id, i.files)}</td>
-        <td class="mono">${esc(i.serial || '—')}</td>
-        <td>${esc(i.retailer || '—')}</td>
-        <td class="nowrap">${i.purchased ? esc(fmtDate(i.purchased)) : '—'}</td>
-        <td class="num nowrap">${i.price != null && i.price !== '' ? esc(money(i.price)) : '—'}</td>
-        <td>${i.warrantyExpiry ? (i.registered ? '<span class="chip good">Registered</span>' : '<span class="chip warn">Not registered</span>') : '<span class="muted">—</span>'}</td>
-        <td class="nowrap">${i.warrantyExpiry ? `${esc(fmtDate(i.warrantyExpiry))} <span class="chip ${wc[1]}">${esc(wc[0])}</span>` : '—'}</td>
-        <td class="num nowrap">${clipBtn('item|' + i.id, i.name)}<button class="icon-btn" data-act="item-edit" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.name)}" title="Edit or delete">${PENCIL}</button></td></tr>`; }).join('')}
-    </tbody></table></div>` : items.length ? '<div class="empty">No items match your search.</div>'
-      : '<div class="empty">Nothing recorded yet. Press <b>Add item</b> for your first big purchase: the TV, washing machine, sofa or laptop. Keep the serial number and warranty date in one place.</div>'}
-  </div></section>`;
   P.boiler = `<section class="panel home-sec${collCls('home-boiler')}"><div class="panel-h">${collH('home-boiler', 'Boiler', next ? `Next service ${fmtDate(next)}` : '')}<button class="btn small right" data-act="svc-edit" data-id="">Log a service</button></div>
     <div class="coll-body">
     <div class="boiler-f">
@@ -2200,11 +2233,6 @@ function viewHome() {
   </div></section>`;
   P.energy = energyHtml();
   P.tri = triHtml();
-  const notes = h.notes || [];
-  P.other = `<section class="panel home-sec${collCls('home-other')}"><div class="panel-h">${collH('home-other', 'Other', notes.length ? `${notes.length} section${notes.length === 1 ? '' : 's'}` : '')}<button class="btn small right" data-act="note-add">Add section</button></div>
-    <div class="coll-body">${notes.length ? `<div class="notes">${notes.map(noteCard).join('')}</div>`
-      : '<div class="empty">Keep general information here, such as utility accounts, the alarm company, or where the stopcock is. Press <b>Add section</b>, give it a name, type your notes and attach any documents.</div>'}</div>
-  </section>`;
   // what each card shows
   const en = enDoc().energy, ee = en.elec, ex = en.exp;
   const enEnd = ['elec', 'gas', 'exp'].map(k => en[k].end).filter(Boolean).sort()[0];
@@ -2213,25 +2241,30 @@ function viewHome() {
   const tYears = [...new Set(tri.map(c => c.year))].sort(), tY = tYears[tYears.length - 1], tP = tYears[tYears.length - 2];
   const tTot = y => sum(tri.filter(c => c.year === y), c => c.amount);
   const info = {
-    items: { icon: BOX_I, title: 'Purchases & warranties', big: `${items.length} item${items.length === 1 ? '' : 's'}`,
-      lines: [items.length ? `${esc(money(sum(items, i => i.price), true))} paid · ${active.length} under warranty` : 'Nothing recorded yet', soon[0] ? `${soon.length} warrant${soon.length === 1 ? 'y ends' : 'ies end'} within 90 days: ${esc(soon[0].name)} first` : ''],
-      chips: unreg.length ? `<span class="chip warn">${unreg.length} not registered</span>` : '' },
     boiler: { icon: FLAME_I, title: 'Boiler', big: next ? fmtDate(next) : 'Not set', lines: [next ? 'Next service' : 'Log a service to work out the next one', b.model ? esc(b.model) : ''], chips: next ? chipH(bchip) : '' },
     energy: { icon: BOLT_I, title: 'Energy tariffs', big: enSup || 'Not set up',
       lines: [ee.peak != null || ee.offpeak != null ? `Peak ${pence(ee.peak)} · off-peak ${pence(ee.offpeak)}` : '', ex.rate != null ? `Export ${pence(ex.rate)}` : ''], chips: enEnd ? chipH(enEndChip(enEnd)) : '' },
     tri: { icon: BLDG_I, title: LBL('svc'), big: tY != null ? money(tTot(tY)) : 'None yet',
-      lines: [tY != null ? `${esc(tY)}${tP != null && tTot(tP) ? ` · ${((tTot(tY) - tTot(tP)) / tTot(tP) * 100).toFixed(1)}% on ${esc(tP)}` : ''}` : ''] },
-    other: { icon: NOTE_I, title: 'Other', big: `${notes.length} section${notes.length === 1 ? '' : 's'}`,
-      lines: [notes.length ? esc(notes.map(n => n.name || 'Untitled').slice(0, 3).join(' · ') + (notes.length > 3 ? ' …' : '')) : 'Utility accounts, alarm company, where the stopcock is'] }
+      lines: [tY != null ? `${esc(tY)}${tP != null && tTot(tP) ? ` · ${((tTot(tY) - tTot(tP)) / tTot(tP) * 100).toFixed(1)}% on ${esc(tP)}` : ''}` : ''] }
   };
-  out += homeSections(P, info, h, shown, q);
-  return out;
+  return { P, info };
 }
-// Home tab: three sections of cards, each with its own order (layout.homeCards[section]); drag a card's handle to reorder.
-//   Home: Boiler, Energy tariffs, service charge (each can be removed and put back) plus cards you add
-//   Purchases: one card per item.  Other: cards you add.
-// Cards you add are notes (home.notes) with group 'home' or 'other'; drag one into the other section to move it.
+// Contents page: sections of cards, each with its own order (layout.homeCards[section]); drag a card's handle to reorder.
+//   Purchases: one card per item.  Home and Other: cards you add (Home only shows once it has one).
+// Cards you add are notes (home.notes) with group 'home', 'subs' or 'other'. Subscriptions ('subs') show on the Cover page.
+// Boiler, Energy tariffs and the service charge show on the House and Energy pages (BUILTIN_PAGE). Each can be removed and put
+// back (layout.homeHidden); their ids and order stay in homeCards.home as 'b:<id>', so the saved data hasn't changed shape.
 const HOME_BUILTIN = { boiler: 'Boiler', energy: 'Energy tariffs', get tri() { return LBL('svc'); } };
+const BUILTIN_PAGE = { boiler: 'property', tri: 'property', energy: 'solar' };
+const notePage = n => n && noteGroup(n) === 'subs' ? 'insurance' : 'home';
+function builtinSection(page, title) {
+  const hid = ((S.layout && S.layout.homeHidden) || []).filter(id => BUILTIN_PAGE[id] === page), { P, info } = builtinParts();
+  const keys = homeOrder(homeKeys(S.home || {}, 'home'), 'home').filter(k => k.startsWith('b:') && BUILTIN_PAGE[k.slice(2)] === page), pk = pickOf(page);
+  if (pk && keys.includes(pk)) { const id = pk.slice(2);
+    drawerSet({ page, k: pk, keys, title: HOME_BUILTIN[id], body: `${P[id]}<button type="button" class="link-btn rm-card" data-act="home-hide" data-id="${esc(id)}">Remove the ${esc(HOME_BUILTIN[id])} card</button>` }); }
+  const restore = hid.length ? `<span class="grp-x">${hid.map(id => `<button type="button" class="link-btn" data-act="home-show" data-id="${esc(id)}">+ ${esc(HOME_BUILTIN[id])}</button>`).join('')}</span>` : '';
+  return `<section class="home-group builtin"><div class="grp-h"><h3>${esc(title)}</h3>${restore}</div>${keys.length ? `<div class="ins-cards">${keys.map(k => pickCard(page, k, Object.assign({ coll: 'home-' + k.slice(2) }, info[k.slice(2)]))).join('')}</div>` : ''}</section>`;
+}
 const noteGroup = n => n.group === 'home' || n.group === 'subs' ? n.group : 'other';
 function homeKeys(h, sec) {
   const notes = (h.notes || []).filter(n => noteGroup(n) === sec).map(n => 'note:' + n.id);
@@ -2268,38 +2301,49 @@ function itemOpen(i) {
     ${i.notes ? `<p class="mort-note" style="margin-top:10px;white-space:pre-wrap">${esc(i.notes)}</p>` : ''}
     ${filesHtml('item|' + i.id, i.files)}</div>`;
 }
-function homeSections(P, info, h, shown, q) {
-  const pk = pickOf('home'), notes = h.notes || [], byId = Object.fromEntries(notes.map(n => [n.id, n]));
-  const hid = (S.layout && S.layout.homeHidden) || [];
-  const card = k => {
-    if (k.startsWith('b:')) { const id = k.slice(2); return pickCard('home', k, Object.assign({ handle: 'home', sort: k, coll: 'home-' + id }, info[id])); }
-    if (k.startsWith('note:')) { const n = byId[k.slice(5)]; return n ? pickCard('home', k, Object.assign({ handle: 'home', sort: k, coll: 'note:' + n.id }, noteInfo(n))) : ''; }
-    const it = (h.items || []).find(x => 'item:' + x.id === k); return it ? pickCard('home', k, Object.assign({ handle: 'home', sort: k }, itemInfo(it))) : '';
-  };
-  const openIn = () => { // the open card's details, for the drawer
-    if (pk.startsWith('b:')) { const id = pk.slice(2); return [HOME_BUILTIN[id], `${P[id]}<button type="button" class="link-btn rm-card" data-act="home-hide" data-id="${esc(id)}">Remove the ${esc(HOME_BUILTIN[id])} card from Home</button>`]; }
-    if (pk.startsWith('note:')) { const n = byId[pk.slice(5)]; return n ? [n.name || 'Untitled', `<div class="note-open">${noteCard(n)}</div>`] : null; }
-    const it = (h.items || []).find(x => 'item:' + x.id === pk); return it ? [it.name || 'Untitled', itemOpen(it)] : null;
-  };
-  const sec = (id, title, keys, add, extra = '') => `<section class="home-group">
+const cardSec = (id, title, cards, add, extra = '') => `<section class="home-group">
       <div class="grp-h"><h3>${title}</h3>${extra}</div>
-      <div class="ins-cards" data-sort-list="home" data-group="${id}" data-grid>${keys.map(card).join('')}${add}</div></section>`;
-  const homeK = homeOrder(homeKeys(h, 'home'), 'home'), otherK = homeOrder(homeKeys(h, 'other'), 'other'), subK = homeOrder(homeKeys(h, 'subs'), 'subs');
-  const subs = notes.filter(n => noteGroup(n) === 'subs'), subTot = sum(subs, subYear);
-  const allItems = (h.items || []).slice().sort((a, b) => (a.warrantyExpiry || '9999').localeCompare(b.warrantyExpiry || '9999') || String(a.name).localeCompare(String(b.name)));
+      <div class="ins-cards" data-sort-list="home" data-group="${id}" data-grid>${cards}${add}</div></section>`;
+const notePick = (page, n) => pickCard(page, 'note:' + n.id, Object.assign({ handle: 'home', sort: 'note:' + n.id, coll: 'note:' + n.id }, noteInfo(n)));
+function noteDrawer(page, n, keys) { drawerSet({ page, k: 'note:' + n.id, keys, title: n.name || 'Untitled', body: `<div class="note-open">${noteCard(n)}</div>` }); }
+function homeSections(h, shown, q) {
+  const pk = pickOf('home'), notes = h.notes || [], byId = Object.fromEntries(notes.map(n => ['note:' + n.id, n])), items = h.items || [];
+  const inSec = sec => homeOrder(homeKeys(h, sec), sec).filter(k => k.startsWith('note:')), homeK = inSec('home'), otherK = inSec('other');
+  const allItems = items.slice().sort((a, b) => (a.warrantyExpiry || '9999').localeCompare(b.warrantyExpiry || '9999') || String(a.name).localeCompare(String(b.name)));
   const shownIds = new Set(shown.map(i => i.id));
   const itemK = homeOrder(allItems.map(i => 'item:' + i.id), 'purchases').filter(k => shownIds.has(k.slice(5)));
-  const allK = [...homeK, ...subK, ...itemK, ...otherK];
-  if (pk && allK.includes(pk)) { const o = openIn(); if (o) drawerSet({ page: 'home', k: pk, keys: allK, title: o[0], body: o[1] }); }
-  const restore = hid.length ? `<span class="grp-x">${hid.map(id => `<button type="button" class="link-btn" data-act="home-show" data-id="${esc(id)}">+ ${esc(HOME_BUILTIN[id])}</button>`).join('')}</span>` : '';
-  return sec('home', 'Home', homeK, addCard('note-add', 'Add card', 'data-g="home"'), restore)
-    + sec('subs', 'Subscriptions', subK, addCard('note-add', 'Add subscription', 'data-g="subs"'),
-      subTot ? `<span class="grp-x muted">${esc(money(subTot / 12))} a month · ${esc(money(subTot, true))} a year</span>` : '')
-    + sec('purchases', 'Purchases &amp; warranties', itemK, q ? (itemK.length ? '' : '<div class="empty" style="grid-column:1/-1">No items match your search.</div>') : addCard('item-edit', 'Add item', 'data-id=""'),
+  const allK = [...itemK, ...homeK, ...otherK], itemOf = k => items.find(x => 'item:' + x.id === k);
+  if (pk && allK.includes(pk)) {
+    if (byId[pk]) noteDrawer('home', byId[pk], allK);
+    else { const it = itemOf(pk); drawerSet({ page: 'home', k: pk, keys: allK, title: it.name || 'Untitled', body: itemOpen(it) }); }
+  }
+  const cards = keys => keys.map(k => byId[k] ? notePick('home', byId[k]) : pickCard('home', k, Object.assign({ handle: 'home', sort: k }, itemInfo(itemOf(k))))).join('');
+  return cardSec('purchases', 'Purchases &amp; warranties', cards(itemK), q ? (itemK.length ? '' : '<div class="empty" style="grid-column:1/-1">No items match your search.</div>') : addCard('item-edit', 'Add item', 'data-id=""'),
       `<input id="home-q" class="home-search" type="search" placeholder="Search items, serials, shops" value="${esc(S.homeQ || '')}" aria-label="Search purchases">`)
-    + sec('other', 'Other', otherK, addCard('note-add', 'Add card', 'data-g="other"'));
+    + (homeK.length ? cardSec('home', 'Home', cards(homeK), addCard('note-add', 'Add card', 'data-g="home"')) : '')
+    + cardSec('other', 'Other', cards(otherK), addCard('note-add', 'Add card', 'data-g="other"'));
 }
-// the estate service charge (shown on the Home tab; the figures are kept with insurance)
+// subscriptions, on the Cover page (kept with the Contents cards: home.notes, group 'subs')
+function subsSection() {
+  const h = S.home || {}, byId = Object.fromEntries((h.notes || []).map(n => ['note:' + n.id, n])), keys = homeOrder(homeKeys(h, 'subs'), 'subs'), pk = pickOf('insurance');
+  if (pk && keys.includes(pk)) noteDrawer('insurance', byId[pk], keys);
+  const tot = sum(keys.map(k => byId[k]), subYear);
+  return cardSec('subs', 'Subscriptions', keys.map(k => notePick('insurance', byId[k])).join(''), addCard('note-add', 'Add subscription', 'data-g="subs"'),
+    tot ? `<span class="grp-x muted">${esc(money(tot / 12))} a month · ${esc(money(tot, true))} a year</span>` : '');
+}
+// every renewal and check with a date, soonest first. The dates and links come from renewals(), so nothing is kept twice
+const COVER_KINDS = ['renew', 'tax', 'mot', 'id', 'energy', 'boiler', 'nhbc'];
+function coverDates() {
+  const subs = new Set(((S.home || {}).notes || []).filter(n => noteGroup(n) === 'subs').map(n => n.id));
+  const list = renewals().filter(r => COVER_KINDS.includes(r.kind) || r.rid.startsWith('epc:') || (r.kind === 'note' && subs.has(r.noteId))).sort((a, b) => a.days - b.days);
+  const chip = d => d < 0 ? ['Overdue', 'bad'] : d === 0 ? ['Today', 'warn'] : d <= 60 ? [`In ${d} day${d === 1 ? '' : 's'}`, d <= 30 ? 'warn' : ''] : d <= 730 ? [`In ${Math.round(d / 30.4)} months`, ''] : [`In ${Math.floor(d / 365.25)} years`, ''];
+  const row = r => { const c = chip(r.days); return `<li><button type="button" class="cv-row" ${r.kind === 'id' ? `data-act="id-go" data-k="${esc(r.rid)}"` : dueAction(r)}><span class="cv-d">${esc(fmtDate(r.date))}</span><span class="cv-l"><b>${esc(r.label)}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span><em class="chip ${c[1]}">${esc(c[0])}</em></button></li>`; };
+  const soon = list.filter(r => r.days <= 365), later = list.filter(r => r.days > 365);
+  return `<section class="panel" aria-labelledby="cv-h"><div class="panel-h"><h3 id="cv-h">Renewals &amp; checks</h3><span class="right">${soon.length ? `${soon.length} in the next 12 months` : 'None in the next 12 months'}</span></div>
+    ${soon.length ? `<ul class="cv-list">${soon.map(row).join('')}</ul>` : ''}
+    ${later.length ? `<button type="button" class="link-btn cv-more" data-act="open-t" data-k="cv-later" aria-expanded="${(collapsedSet()['open:cv-later'] === 1)}">${(collapsedSet()['open:cv-later'] === 1) ? 'Hide' : 'Show'} ${later.length} due later</button>${(collapsedSet()['open:cv-later'] === 1) ? `<ul class="cv-list">${later.map(row).join('')}</ul>` : ''}` : ''}</section>`;
+}
+// the estate service charge (shown on the House page; the figures are kept with insurance)
 function triHtml() {
   const ins = S.insurance || {};
   const tri = (ins.svcCharge || []).slice().sort((a, b) => b.year - a.year || String(a.id).localeCompare(String(b.id)));
@@ -2386,7 +2430,7 @@ function solarManual() {
   const days = sum(ps, p => p.days);
   const pk = enNum(en.elec.peak), op = enNum(en.elec.offpeak), ex = enNum(en.exp.rate);
   let o = '';
-  if (pk == null || ex == null) o += `<div class="banner">Add your ${[pk == null ? 'peak rate' : '', ex == null ? 'export rate' : ''].filter(Boolean).join(' and ')} in <a href="#home" class="link-btn" data-act="go-pick" data-r="home" data-p="home" data-k="b:energy" data-c="home-energy">Home › Energy tariffs</a> to see what your solar earns and saves.</div>`;
+  if (pk == null || ex == null) o += `<div class="banner">Add your ${[pk == null ? 'peak rate' : '', ex == null ? 'export rate' : ''].filter(Boolean).join(' and ')} in <a href="#solar" class="link-btn" data-act="go-pick" data-r="solar" data-p="solar" data-k="b:energy" data-c="home-energy">Energy tariffs</a> to see what your solar earns and saves.</div>`;
   if (rs.length < 2) {
     o += `<div class="empty">${rs.length ? 'One reading so far. Add another in a week or a month and the figures appear here.' : 'No readings yet.'}<br><br>
       Each time, note down the running totals:<br><b>Generated</b> from your inverter or solar app, and <b>Import (peak)</b>, <b>Import (off-peak)</b> and <b>Exported</b> from your smart meter display or supplier app.
@@ -2421,7 +2465,7 @@ function solarManual() {
           <td class="num">${p && p.earned != null ? `<span class="pos">${esc(money(p.earned))}</span>` : ''}</td>
           <td class="num">${p && p.saved != null ? `<span class="pos">${esc(money(p.saved))}</span>` : ''}</td>
           <td class="nowrap act-c"><button class="icon-btn" data-act="sol-edit" data-id="${esc(r.id)}" aria-label="Change this reading" title="Change">${PENCIL}</button><button class="icon-btn ${armed ? 'armed' : ''}" data-act="del-sol" data-id="${esc(r.id)}" data-did="${esc(did)}" aria-label="Delete this reading" title="Delete">${armed ? 'Delete?' : TRASH}</button></td></tr>`; }).join('')}
-      </tbody></table></div><p class="hint">Import shows peak / off-peak. Values are worked out with the rates in force at the time, from Home › Energy tariffs.</p></section>`;
+      </tbody></table></div><p class="hint">Import shows peak / off-peak. Values are worked out with the rates in force at the time, from Energy tariffs.</p></section>`;
   }
   return o;
 }
@@ -2522,7 +2566,7 @@ function gasHtml(list, t, view) {
     o += `<div class="tbl-wrap"><table class="hist"><thead><tr><th>${view === 'year' ? 'Month' : 'Day'}</th><th class="num">kWh</th><th class="num">Cost</th></tr></thead><tbody>${each.slice().reverse().map(x => `<tr><td class="nowrap"><button type="button" class="link-btn" data-act="sol-open" data-w="${x.go[0]}" data-v="${esc(x.go[1])}">${esc(x.lab)}</button></td><td class="num">${esc(x.gas.toFixed(1))}</td><td class="num">${x.gasCost != null || x.gasStd != null ? esc(money((x.gasCost || 0) + (x.gasStd || 0))) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
   }
   const en = enDoc().energy;
-  return head(o + `<p class="hint">${en.gas.unit == null ? 'Add your gas unit rate and standing charge in Home › Energy tariffs for the cost. ' : ''}Half-hourly readings from your gas smart meter, through Bright.${known.length < list.length ? ' Days whose gas readings aren\'t all in yet are left out.' : ''}</p>`);
+  return head(o + `<p class="hint">${en.gas.unit == null ? 'Add your gas unit rate and standing charge in Energy tariffs for the cost. ' : ''}Half-hourly readings from your gas smart meter, through Bright.${known.length < list.length ? ' Days whose gas readings aren\'t all in yet are left out.' : ''}</p>`);
 }
 // more than this at the peak rate in a day (averaged over the period) is flagged: a normal day here is well under 1 kWh,
 // so it means something big, like the car or battery charging, ran in peak hours
@@ -2704,7 +2748,7 @@ function solarFeedHtml() {
       if (e > 0) { b.imp += e; b[inOff(m, en.elec) ? 'off' : 'peak'] += e; } else b.exp -= e; });
     // scale the meter's readings to the app's day totals, so the hours add up to the summary
     const si = sum(hr, b => b.imp), se = sum(hr, b => b.exp), fi = si && d.imp != null ? d.imp / si : 1, fe = se && d.exp != null ? d.exp / se : 1;
-    // each hour's cost at the rates in force that day (from Home › Energy tariffs and its history)
+    // each hour's cost at the rates in force that day (from Energy tariffs and its history)
     const pk = rateAt(en, 'elec', 'peak', d.ds), op = rateAt(en, 'elec', 'offpeak', d.ds) ?? pk, ex = rateAt(en, 'exp', 'rate', d.ds);
     hr.forEach(b => { b.imp *= fi; b.off *= fi; b.peak *= fi; b.exp *= fe;
       b.peakCost = pk != null ? b.peak * pk / 100 : null; b.offCost = op != null ? b.off * op / 100 : null; b.earned = ex != null ? b.exp * ex / 100 : null; });
@@ -2737,10 +2781,10 @@ function solarFeedHtml() {
     : `Grid import is from your electricity smart meter for <b>${t.meter} of ${t.days} days</b>; the rest from the ${esc(LBL('solar'))} app until Bright has them`);
   if (t.expMeter) notes.push(`Export is from your smart meter${t.expMeter === t.days ? '' : ` for <b>${t.expMeter} of ${t.days} days</b>; the rest from the ${esc(LBL('solar'))} app`}`);
   if (t.days > 1 && t.net != null) notes.push(`Average <b>${esc(money(t.net / t.days))}</b> a day over ${t.days} days`);
-  if (en.elec.peak == null || en.exp.rate == null) notes.push(`Add your rates in <a href="#home" class="link-btn" data-act="go-pick" data-r="home" data-p="home" data-k="b:energy" data-c="home-energy">Home › Energy tariffs</a> for the costs`);
-  if (!en.elec.offStart && !en.elec.offStart2) notes.push('Add your off-peak hours in Home › Energy tariffs to split import into peak and off-peak');
+  if (en.elec.peak == null || en.exp.rate == null) notes.push(`Add your rates in <a href="#solar" class="link-btn" data-act="go-pick" data-r="solar" data-p="solar" data-k="b:energy" data-c="home-energy">Energy tariffs</a> for the costs`);
+  if (!en.elec.offStart && !en.elec.offStart2) notes.push('Add your off-peak hours in Energy tariffs to split import into peak and off-peak');
   if (notes.length) o += `<ul class="en-notes sol-notes">${notes.map(x => `<li>${x}</li>`).join('')}</ul>`;
-  o += `<p class="hint">Costs are estimates from your rates in Home › Energy tariffs, including the standing charge and less export earnings. The figures come from the ${esc(LBL('solar'))} app each morning; the battery's own app stays in control of it.</p>`;
+  o += `<p class="hint">Costs are estimates from your rates in Energy tariffs, including the standing charge and less export earnings. The figures come from the ${esc(LBL('solar'))} app each morning; the battery's own app stays in control of it.</p>`;
   // 4) every figure, folded away
   return o + solRawHtml(list.map(d => Object.assign(d, { net: solTotal([d]).net })), f.columns);
 }
@@ -2778,7 +2822,7 @@ function viewSolar() {
     S.home = d; setTimeout(() => saveHome().catch(() => {}), 0);
   }
   const feed = S.solarFeed && Object.keys(S.solarFeed.days || {}).length, manual = ((S.home && S.home.solar && S.home.solar.readings) || []).length;
-  let o = `<div class="monthbar"><h2>Solar</h2>${feed ? '' : '<button class="btn small primary" style="margin-left:auto" data-act="sol-add">Add reading</button>'}</div>`;
+  let o = `<div class="monthbar"><h2>Energy</h2>${feed ? '' : '<button class="btn small primary" style="margin-left:auto" data-act="sol-add">Add reading</button>'}</div>`;
   o += srcRow('solar', 'elec', 'gas', 'exp');
   if (feed) {
     o += solarFeedHtml();
@@ -2787,7 +2831,7 @@ function viewSolar() {
     if (!S.solarStatus) o += '<div class="banner" role="note"><b>Daily figures from your solar system:</b> add its sign-in to the daily GitHub job (the balance-feed repo) and yesterday\'s generation, import, export and costs appear here each morning, with no PC needed. Until then you can type meter readings by hand.</div>';
     o += solarManual();
   }
-  return o + solarSystemHtml();
+  return o + builtinSection('solar', 'Tariffs') + solarSystemHtml();
 }
 function energyHtml() {
   const en = enDoc().energy, e = en.elec, g = en.gas, x = en.exp;
@@ -3082,6 +3126,7 @@ function viewProperty() {
       lines: [nj ? `Next: ${esc(nj.what || 'Job')} · ${esc(fmtDate(jobNext(nj)))}` : 'Gutters, smoke alarms, solar check…', sum(jobs, j => j.cost) > 0 ? `${esc(money(sum(jobs, j => j.cost)))} spent` : ''], chips: nj ? chipH(dateChip(jobNext(nj))) : '' }
   };
   out += `<div class="ins-cards hs-row">${['facts', 'paints', 'log'].map(k => pickCard('property', k, info[k])).join('')}</div>`;
+  out += builtinSection('property', 'Boiler & charges');
   const allK = [...rooms.map(r => 'room:' + r.id), 'facts', 'paints', 'log'];
   if (pk && allK.includes(pk)) {
     const r = pk.startsWith('room:') && rooms.find(x => 'room:' + x.id === pk);
@@ -3686,15 +3731,105 @@ function holAlertBanner() { // passport problems for coming holidays, at the top
   for (const { t, sp } of holSorted()) if (sp.end >= t0) for (const a of holPassport(t, sp)) if (a.level !== 'none') rows.push({ t, a });
   return rows.map(({ t, a }) => `<button type="button" class="banner hol-alert ${a.level}" data-act="hol-open" data-id="${esc(t.id)}" role="alert"><b>${a.level === 'bad' ? 'Passport alert' : 'Passport warning'} · ${esc(holName(t))}.</b> ${esc(a.text)}</button>`).join('');
 }
+// before, during or after the holiday: the panel and the details change with it
+const holPhase = sp => { const t0 = todayISO(); return !sp ? 'none' : t0 < sp.start ? 'before' : t0 <= sp.end ? 'during' : 'after'; };
+const plur = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const holTel = v => /^\+?[\d\s()-]{6,}$/.test(v || '') ? `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>` : esc(v || '');
+const holMap = x => `<a class="hol-map" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([x.name, x.address].filter(Boolean).join(', '))}" target="_blank" rel="noopener">${esc(x.address)}</a>`;
+const holDayOf = sp => `Day ${Math.round((parseISO(todayISO()) - parseISO(sp.start)) / 864e5) + 1} of ${holNights(sp) + 1}`;
+
+/* ---------- "Ready to go": checks worked out from what's been entered, nothing extra is saved ----------
+   tone: bad (sort it out), warn (to check), info (coming up), ok (done) */
+function holReady(t, sp) {
+  const out = [], add = (tone, text, detail, act, label) => out.push({ tone, text, detail: detail || '', act: act || '', label: label || '' });
+  const edit = `data-act="hol-edit" data-id="${esc(t.id)}"`, fix = (tone, text, detail) => add(tone, text, detail, edit, 'Edit');
+  const pp = holPassport(t, sp), who = holTravellers(t).map(x => x.name);
+  for (const p of pp) add(p.level === 'bad' ? 'bad' : 'warn', p.level === 'none' ? `No passport date for ${p.name}` : p.level === 'bad' ? `${p.name}'s passport runs out too soon` : `${p.name}'s passport: under 6 months left`, p.text, 'data-act="go" data-r="insurance"', 'Open');
+  if (!pp.length && who.length) add('ok', 'Passports are fine', who.join(', '));
+  // payments
+  const pays = t.payments || [], amt = p => (holShort(p.what) || 'Payment') + (holNum(p.amount) != null ? ' · ' + money(holNum(p.amount)) : '');
+  for (const p of pays.filter(p => !p.paid)) {
+    if (!HOL_ISO.test(p.due || '')) { fix('warn', `${amt(p)} has no due date`, 'It isn\'t marked as paid. Add the date to be reminded about it.'); continue; }
+    const d = daysUntil(p.due); add(d < 0 ? 'bad' : d <= 14 ? 'warn' : 'info', `${amt(p)} ${d < 0 ? 'was due' : 'due'} ${fmtDate(p.due)}`, holShort(p.company));
+  }
+  if (pays.length && pays.every(p => p.paid)) add('ok', 'Everything is paid', '');
+  // flights: online check-in
+  const at = (d, h) => `${d} ${h || ''}`, fl = (t.flights || []).filter(f => HOL_ISO.test(f.date || '')).sort((x, y) => at(x.date, x.dep).localeCompare(at(y.date, y.dep)));
+  const ci = fl.map(f => ({ f, c: holCheckin(f) })).find(x => x.c);
+  if (ci) { const open = ci.c.at.getTime() <= Date.now(); add(open ? 'warn' : 'info', open ? `Check-in is open for ${holShort(ci.f.no) || 'your flight'}` : `Check-in opens ${calDay(ci.c.date)} ${ci.c.time}`, holFlightLine(ci.f)); }
+  // details that haven't been filled in
+  const gaps = [], need = (list, name, fields) => { for (const x of t[list] || []) { const m = fields.filter(([k]) => !holShort(x[k])).map(f => f[1]); if (m.length) gaps.push(`${name(x)}: ${m.join(', ')}`); } };
+  const route = x => [holShort(x.from), holShort(x.to)].filter(Boolean).join(' → ');
+  need('flights', f => 'Flight ' + (holShort(f.no) || route(f)), [['date', 'date'], ['dep', 'departure time']]);
+  need('hotels', h => holShort(h.name) || 'Hotel', [['inDate', 'check-in date'], ['outDate', 'check-out date']]);
+  need('parking', () => 'Parking', [['inDate', 'drop-off date'], ['inTime', 'drop-off time'], ['outDate', 'pick-up date'], ['outTime', 'pick-up time']]);
+  need('transfers', x => 'Transfer' + (route(x) ? ' ' + route(x) : ''), [['date', 'date'], ['time', 'pick-up time']]);
+  need('cars', () => 'Car hire', [['pickDate', 'pick-up date'], ['pickTime', 'pick-up time'], ['dropDate', 'drop-off date'], ['dropTime', 'drop-off time']]);
+  need('excursions', x => holShort(x.title) || 'Excursion', [['date', 'date'], ['time', 'time']]);
+  if (gaps.length) fix('warn', gaps.length === 1 ? 'A detail is missing' : 'Some details are missing', gaps.join('\n'));
+  // nights with nowhere to stay (an overnight flight or a cruise counts as somewhere)
+  const hot = t.hotels || [], stops = (t.cruises || []).map(c => (c.stops || []).map(x => x.date).filter(Boolean).sort());
+  if (hot.every(h => h.inDate && h.outDate)) {
+    const none = []; for (let k = sp.start, n = 0; k < sp.end && n < 120; k = addDays(k, 1), n++)
+      if (!hot.some(h => h.inDate <= k && k < h.outDate) && !stops.some(d => d.length && d[0] <= k && k < d[d.length - 1]) && !fl.some(f => f.date === k && f.arrDate > k)) none.push(k);
+    if (none.length) fix('warn', `${plur(none.length, 'night')} with nowhere to stay`, none.length === holNights(sp) ? 'No hotel or cruise dates added yet.' : none.slice(0, 5).map(calDay).join(', ') + (none.length > 5 ? ` and ${none.length - 5} more` : ''));
+  }
+  // times that can't both be right
+  const first = fl.find(f => f.dep), last = fl.length > 1 ? fl[fl.length - 1] : null, land = last && last.arr ? at(last.arrDate || last.date, last.arr) : '';
+  for (const p of t.parking || []) {
+    if (first && p.inDate && (p.inDate > first.date || (p.inDate === first.date && p.inTime && p.inTime >= first.dep))) fix('bad', 'Parking drop-off is after your flight leaves', `Drop off ${calDay(p.inDate)}${p.inTime ? ' ' + p.inTime : ''}; the flight leaves ${calDay(first.date)} ${first.dep}. Check the booking.`);
+    if (land && p.outDate && (p.outDate < land.slice(0, 10) || (p.outTime && at(p.outDate, p.outTime) < land))) fix('bad', 'Parking pick-up is before you land', `Pick up ${calDay(p.outDate)}${p.outTime ? ' ' + p.outTime : ''}; the flight lands ${calDay(land.slice(0, 10))} ${land.slice(11)}. Check the booking.`);
+  }
+  for (const h of hot) if (h.inDate && h.outDate && h.outDate <= h.inDate) fix('bad', `${holShort(h.name) || 'Hotel'}: check-out isn't after check-in`, `${calDay(h.inDate)} to ${calDay(h.outDate)}`);
+  const nf = (t.files || []).length; if (nf) add('ok', `${plur(nf, 'booking document')} attached`, ''); else add('warn', 'No booking documents attached', 'Attach them under Booking documents to have them with you.');
+  const rank = { bad: 0, warn: 1, info: 2, ok: 3 };
+  return out.map((x, i) => ({ x, i })).sort((p, q) => rank[p.x.tone] - rank[q.x.tone] || p.i - q.i).map(o => o.x);
+}
+const holTodo = list => list.filter(x => x.tone === 'bad' || x.tone === 'warn').length;
+function holReadyHtml(t, sp) {
+  const list = holReady(t, sp), n = holTodo(list), word = { bad: 'Problem', warn: 'To check', info: 'Coming up', ok: 'Done' };
+  return `<section class="hol-ready" aria-label="Ready to go"><div class="hol-ready-h"><h4 class="hol-h">Ready to go</h4><span class="chip ${n ? 'warn' : 'good'}">${n ? `${n} to check` : 'All set'}</span></div>
+    <ul>${list.map(x => `<li class="${x.tone}"><i aria-hidden="true">${{ bad: '!', warn: '!', info: '›', ok: '✓' }[x.tone]}</i><span><b><span class="sr-only">${word[x.tone]}: </span>${esc(x.text)}</b>${x.detail ? `<small>${esc(x.detail)}</small>` : ''}</span>${x.act ? `<button type="button" class="btn small" ${x.act} aria-label="${esc(x.label)}: ${esc(x.text)}">${esc(x.label)}</button>` : ''}</li>`).join('')}</ul></section>`;
+}
+
+/* ---------- a holiday day by day ---------- */
+function holDayItems(t, k) { // what's on, then your own plan for the day
+  const it = holItemsOn(k, t).filter(x => x.kind !== 'pay'), plan = holShort((t.days || {})[k]), line = (time, text, cls = '') => `<div class="hol-it${cls}"><span class="cal-t">${esc(time)}</span><span>${esc(text)}</span></div>`;
+  return { any: !!(it.length || plan), html: it.map(x => line(x.time || '', x.text)).join('') + (plan ? line('', plan, ' hol-plan') : '') };
+}
+function holDaysHtml(t, sp) { // every day of the holiday, plus days outside it with something on (parking the night before, check-in opening)
+  const days = [], extra = new Set([...holDates(t), ...(t.flights || []).map(holCheckin).filter(Boolean).map(c => c.date)].filter(d => d < sp.start || d > sp.end));
+  for (let k = sp.start, n = 0; k <= sp.end && n < 120; k = addDays(k, 1), n++) days.push(k);
+  for (const d of extra) if (holDayItems(t, d).any) days.push(d);
+  const t0 = todayISO();
+  return `<div class="hol-days">${days.sort().map(k => { const d = holDayItems(t, k), now = k === t0;
+    return `<div class="hol-day${d.any ? '' : ' free'}${now ? ' now' : ''}"${now ? ' aria-current="date"' : ''}><div class="hol-day-h">${esc(calDay(k))}${now ? '<small>Today</small>' : ''}</div><div>${d.html || '<span class="muted">Free day</span>'}</div></div>`; }).join('')}</div>`;
+}
+function holNowHtml(t, sp) { // during the holiday: today, tomorrow, and what you might need to show or ring
+  const t0 = todayISO(), day = (k, name) => { const d = holDayItems(t, k), w = holWhere(t, k); return `<section class="hol-today"><h4 class="hol-h">${name} · ${esc(calDay(k))}</h4>${w ? `<small>${esc(w)}</small>` : ''}${d.html || '<span class="muted">Nothing planned. A free day.</span>'}</section>`; };
+  const tm = addDays(t0, 1), rows = [], add = (what, x, extra = '') => { if (holShort(x.ref) || holShort(x.contact) || extra) rows.push(`<div class="hol-hand"><b>${esc(what)}</b>${extra}${holShort(x.ref) ? `<span>Ref <b class="mono">${esc(holShort(x.ref))}</b></span>` : ''}${holShort(x.contact) ? `<span>${holTel(holShort(x.contact))}</span>` : ''}</div>`); };
+  const on = d => !d || d >= t0; // still to come, today, or no date given
+  for (const h of t.hotels || []) if (on(h.outDate)) add(holShort(h.name) || 'Hotel', h, h.address ? holMap(h) : '');
+  for (const f of t.flights || []) if (on(f.arrDate || f.date)) add('Flight ' + holFlightLine(f), f);
+  for (const c of t.cruises || []) { const d = (c.stops || []).map(x => x.date).filter(Boolean).sort().pop(); if (on(d)) add(holShort(c.ship) || holShort(c.line) || 'Cruise', c, c.cabin ? `<span>Cabin ${esc(c.cabin)}</span>` : ''); }
+  for (const x of t.transfers || []) if (on(x.date)) add('Transfer' + (x.date ? ' ' + calDay(x.date) : ''), x);
+  for (const x of t.cars || []) if (on(x.dropDate)) add(holShort(x.company) || 'Car hire', x);
+  for (const x of t.excursions || []) if (on(x.date)) add(holShort(x.title) || 'Excursion', x);
+  for (const x of t.parking || []) if (on(x.outDate)) add('Parking' + (x.airport ? ' · ' + holShort(x.airport) : ''), x);
+  for (const b of t.bookings || []) add(holShort(b.company) || 'Booking', b);
+  return day(t0, 'Today') + (tm <= sp.end || holDayItems(t, tm).any ? day(tm, 'Tomorrow') : '') + (rows.length ? `<h4 class="hol-h">Close to hand</h4><div class="hol-hands">${rows.join('')}</div>` : '');
+}
 function holPanel() {
   const t0 = todayISO(), all = holSorted(), next = all.filter(x => x.sp.end >= t0), past = all.filter(x => x.sp.end < t0).reverse();
   const card = ({ t, sp }) => {
-    const m = holMoney(t), pp = holPassport(t, sp), bad = pp.some(a => a.level === 'bad'), warn = pp.some(a => a.level === 'warn'), d = daysUntil(sp.start);
+    const m = holMoney(t), pp = holPassport(t, sp), bad = pp.some(a => a.level === 'bad'), warn = pp.some(a => a.level === 'warn'), d = daysUntil(sp.start), ph = holPhase(sp), todo = ph === 'before' ? holTodo(holReady(t, sp)) : 0;
     const nextPay = (t.payments || []).filter(p => !p.paid && p.due).sort((a, b) => a.due.localeCompare(b.due))[0];
     return `<button type="button" class="hol-card ${holCol(t)}" data-act="hol-open" data-id="${esc(t.id)}"><i></i><span>
-      <b>${esc(holName(t))}</b><small>${esc(fmtDate(sp.start, { day: 'numeric', month: 'short' }))} – ${esc(fmtDate(sp.end))} · ${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}${d > 0 ? ` · in ${d} day${d === 1 ? '' : 's'}` : sp.end >= t0 ? ' · now' : ''}</small>
+      <b>${esc(holName(t))}</b><small>${esc(fmtDate(sp.start, { day: 'numeric', month: 'short' }))} – ${esc(fmtDate(sp.end))} · ${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}${d > 0 ? ` · in ${plur(d, 'day')}` : sp.end >= t0 ? ` · <b>${holDayOf(sp)}</b>` : ''}</small>
+      ${ph === 'during' ? [['Today', t0], ['Tomorrow', addDays(t0, 1)]].map(([l, k]) => { const it = holItemsOn(k, t).filter(x => x.kind !== 'pay').map(x => [x.time, x.text].filter(Boolean).join(' ')), plan = holShort((t.days || {})[k]); return it.length || plan ? `<small>${l}: ${esc([...it, plan].filter(Boolean).slice(0, 2).join(' · '))}</small>` : ''; }).join('') : ''}
       ${m.owed ? `<small class="hol-owe">${esc(money(m.owed))} still to pay${nextPay ? ' · next ' + esc(fmtDate(nextPay.due)) : ''}</small>` : m.hasPays ? '<small class="hol-paid">All paid</small>' : ''}
-      ${bad ? '<small class="hol-pp bad">Passport alert</small>' : warn ? '<small class="hol-pp warn">Passport warning</small>' : ''}</span></button>`;
+      ${bad ? '<small class="hol-pp bad">Passport alert</small>' : warn ? '<small class="hol-pp warn">Passport warning</small>' : ''}
+      ${ph === 'before' ? `<small class="${todo ? 'hol-owe' : 'hol-paid'}">${todo ? `${plur(todo, 'thing')} to check` : 'Ready to go'}</small>` : ''}</span></button>`;
   };
   return `<section class="panel home-sec${collCls('cal-hols')}"><div class="panel-h">${collH('cal-hols', 'Holidays', next.length ? `${next.length} booked` : '')}<button type="button" class="btn small" data-act="hol-new">+ Add holiday</button></div><div class="coll-body">
     ${next.length ? `<div class="hol-cards">${next.map(card).join('')}</div>` : '<div class="empty">No holidays booked yet. Use <b>+ Add holiday</b> to add one, or to read it from a booking email or photo.</div>'}
@@ -3703,29 +3838,23 @@ function holPanel() {
 
 /* ---------- a holiday's details (the side panel) ---------- */
 function holDetail(t) {
-  const sp = holSpan(t), m = holMoney(t), pp = sp ? holPassport(t, sp) : [];
-  let h = pp.map(a => `<div class="hol-alert-in ${a.level}" role="${a.level === 'bad' ? 'alert' : 'note'}"><b>${a.level === 'bad' ? 'Passport alert' : a.level === 'warn' ? 'Passport warning' : 'Passport'}</b>${esc(a.text)}</div>`).join('');
-  h += `<div class="hol-head ${holCol(t)}"><i></i><div><b>${esc(holName(t))}</b>${t.dest && t.dest !== t.name ? `<span>${esc(t.dest)}</span>` : ''}
-    <span>${sp ? `${esc(calFull(sp.start))} to ${esc(calFull(sp.end))} · ${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}` : 'No dates yet'}</span>
-    <span>${esc(holTravellers(t).map(x => x.name).join(', ') || 'Everyone')}</span></div></div>`;
-  if (m.total != null || m.hasPays) h += `<div class="hol-money"><div><span>Total</span><b>${m.total != null ? esc(money(m.total)) : '—'}</b></div><div><span>Paid</span><b>${esc(money(m.paid))}</b></div><div class="${m.owed ? 'owe' : ''}"><span>Still to pay</span><b>${esc(money(m.owed))}</b></div></div>`;
+  const sp = holSpan(t), m = holMoney(t), ph = holPhase(sp), pp = ph === 'during' ? holPassport(t, sp).filter(a => a.level === 'bad') : [];
+  const alerts = pp.map(a => `<div class="hol-alert-in bad" role="alert"><b>Passport alert</b>${esc(a.text)}</div>`).join('');
+  const d = sp ? daysUntil(sp.start) : 0, count = ph === 'before' ? (d === 1 ? 'Tomorrow' : `${plur(d, 'day')} to go`) : ph === 'during' ? holDayOf(sp) : '';
+  const head = `<div class="hol-head ${holCol(t)}"><i></i><div><b>${esc(holName(t))}</b>${t.dest && t.dest !== t.name ? `<span>${esc(t.dest)}</span>` : ''}
+    <span>${sp ? `${esc(calFull(sp.start))} to ${esc(calFull(sp.end))} · ${plur(holNights(sp), 'night')}` : 'No dates yet'}</span>
+    <span>${esc(holTravellers(t).map(x => x.name).join(', ') || 'Everyone')}</span></div>${count ? `<strong class="hol-count">${count}</strong>` : ''}</div>`;
+  let cash = m.total != null || m.hasPays ? `<div class="hol-money"><div><span>Total</span><b>${m.total != null ? esc(money(m.total)) : '—'}</b></div><div><span>Paid</span><b>${esc(money(m.paid))}</b></div><div class="${m.owed ? 'owe' : ''}"><span>Still to pay</span><b>${esc(money(m.owed))}</b></div></div>` : '';
   const pays = (t.payments || []).slice().sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
-  if (pays.length) h += `<h4 class="hol-h">Payments</h4><div class="hol-pays">${pays.map(p => { const d = p.due ? daysUntil(p.due) : null, tone = p.paid ? 'good' : d != null && d < 0 ? 'bad' : d != null && d <= 14 ? 'warn' : '';
+  if (pays.length) cash += `<h4 class="hol-h">Payments</h4><div class="hol-pays">${pays.map(p => { const d = p.due ? daysUntil(p.due) : null, tone = p.paid ? 'good' : d != null && d < 0 ? 'bad' : d != null && d <= 14 ? 'warn' : '';
     return `<div class="hol-pay ${tone}"><span><b>${esc(holShort(p.what) || 'Payment')}${holNum(p.amount) != null ? ' · ' + esc(money(holNum(p.amount))) : ''}</b><small>${esc([p.company, p.due ? (p.paid ? 'was due ' : 'due ') + fmtDate(p.due) + (!p.paid && d != null ? ` (${dueWhen(d)})` : '') : ''].filter(Boolean).join(' · '))}</small></span>
       <button type="button" class="btn small${p.paid ? '' : ' primary'}" data-act="hol-paid" data-id="${esc(t.id)}" data-p="${esc(p.id)}">${p.paid ? 'Paid ✓' : 'Mark paid'}</button></div>`; }).join('')}</div>`;
-  if (sp) { // day by day
-    let days = '', k = sp.start, n = 0;
-    while (k <= sp.end && n++ < 120) { const it = holItemsOn(k, t).filter(x => x.kind !== 'pay'), plan = holShort((t.days || {})[k]);
-      days += `<div class="hol-day${it.length || plan ? '' : ' free'}"><div class="hol-day-h">${esc(calDay(k))}</div><div>${it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('')}${plan ? `<div class="hol-it hol-plan"><span class="cal-t"></span><span>${esc(plan)}</span></div>` : ''}${it.length || plan ? '' : '<span class="muted">Free day</span>'}</div></div>`;
-      k = addDays(k, 1); }
-    const before = [...new Set((t.flights || []).map(f => holCheckin(f)).filter(c => c && c.date < sp.start).map(c => c.date)), ...new Set((t.parking || []).filter(p => p.inDate && p.inDate < sp.start).map(p => p.inDate)), ...(t.transfers || []).filter(x => x.date && x.date < sp.start).map(x => x.date)];
-    for (const b of [...new Set(before)].sort()) { const it = holItemsOn(b, t).filter(x => x.kind !== 'pay'); if (it.length) days = `<div class="hol-day"><div class="hol-day-h">${esc(calDay(b))}</div><div>${it.map(x => `<div class="hol-it"><span class="cal-t">${esc(x.time || '')}</span><span>${esc(x.text)}</span></div>`).join('')}</div></div>` + days; }
-    h += `<h4 class="hol-h">Day by day</h4><div class="hol-days">${days}</div>`;
-  }
+  const days = sp ? `<h4 class="hol-h">Day by day</h4>${holDaysHtml(t, sp)}` : '';
+  let h = '';
   const row = (l, v) => v ? `<div class="hol-kv"><span>${esc(l)}</span><b>${esc(v)}</b></div>` : '';
   const block = (title, list, fn) => list && list.length ? `<h4 class="hol-h">${title}</h4>${list.map(x => `<div class="hol-box">${fn(x)}</div>`).join('')}` : '';
   h += block('Flights', t.flights, f => `<b>${esc(holFlightLine(f) || 'Flight')}</b>${row('Date', f.date ? calFull(f.date) : '')}${row('Departs', f.dep)}${row('Lands', [f.arr, f.arrDate && f.arrDate !== f.date ? calDay(f.arrDate) : ''].filter(Boolean).join(' '))}${row('Terminal', f.terminal)}${row('Airline', f.airline)}${row('Seats', f.seats)}${row('Bags', f.bags)}${row('Check-in opens', (c => c ? `${calDay(c.date)} ${c.time}` : '')(holCheckin(f)))}${row('Booked with', f.company)}${row('Booking ref', f.ref)}`);
-  h += block('Hotels', t.hotels, x => `<b>${esc(x.name || 'Hotel')}</b>${x.address ? `<a class="hol-map" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([x.name, x.address].filter(Boolean).join(', '))}" target="_blank" rel="noopener">${esc(x.address)}</a>` : ''}${row('Check in', [x.inDate ? calFull(x.inDate) : '', x.inTime ? 'from ' + x.inTime : ''].filter(Boolean).join(' '))}${row('Check out', [x.outDate ? calFull(x.outDate) : '', x.outTime ? 'by ' + x.outTime : ''].filter(Boolean).join(' '))}${row('Board', x.board)}${row('Room', x.room)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
+  h += block('Hotels', t.hotels, x => `<b>${esc(x.name || 'Hotel')}</b>${x.address ? holMap(x) : ''}${row('Check in', [x.inDate ? calFull(x.inDate) : '', x.inTime ? 'from ' + x.inTime : ''].filter(Boolean).join(' '))}${row('Check out', [x.outDate ? calFull(x.outDate) : '', x.outTime ? 'by ' + x.outTime : ''].filter(Boolean).join(' '))}${row('Board', x.board)}${row('Room', x.room)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Cruise', t.cruises, c => `<b>${esc([c.line, c.ship].filter(Boolean).join(' · ') || 'Cruise')}</b>${row('Cabin', c.cabin)}${row('Booked with', c.company)}${row('Booking ref', c.ref)}${row('Price', holNum(c.price) != null ? money(holNum(c.price)) : '')}
     ${(c.stops || []).length ? `<table class="hol-stops"><thead><tr><th>Date</th><th>Port</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${c.stops.map((s, i) => `<tr><td>${esc(s.date ? calDay(s.date) : '')}</td><td>${esc(s.port || '')}${stopLabel(c, i) ? ` <small class="muted">${stopLabel(c, i)}</small>` : ''}</td><td>${esc(s.arrive || '')}</td><td>${esc(s.depart || '')}</td></tr>`).join('')}</tbody></table>` : ''}`);
   h += block('Parking', t.parking, p => `<b>${esc([p.company, p.airport].filter(Boolean).join(' · ') || 'Parking')}</b>${row('Type', p.type)}${row('Drop off', [p.inDate ? calFull(p.inDate) : '', p.inTime].filter(Boolean).join(' '))}${row('Pick up', [p.outDate ? calFull(p.outDate) : '', p.outTime].filter(Boolean).join(' '))}${row('Booking ref', p.ref)}${row('Price', holNum(p.price) != null ? money(holNum(p.price)) : '')}`);
@@ -3733,10 +3862,12 @@ function holDetail(t) {
   h += block('Car hire', t.cars, x => `<b>${esc([x.company, x.car].filter(Boolean).join(' · ') || 'Car hire')}</b>${row('Pick up', [x.pickDate ? calFull(x.pickDate) : '', x.pickTime, x.pickPlace].filter(Boolean).join(' '))}${row('Drop off', [x.dropDate ? calFull(x.dropDate) : '', x.dropTime, x.dropPlace].filter(Boolean).join(' '))}${row('Fuel', x.fuel)}${row('Excess', holNum(x.excess) != null ? money(holNum(x.excess)) : '')}${row('Booking ref', x.ref)}${x.contact ? (/^\+?[\d\s()-]{6,}$/.test(x.contact) ? `<div class="hol-kv"><span>Phone</span><b><a href="tel:${esc(x.contact.replace(/[^\d+]/g, ''))}">${esc(x.contact)}</a></b></div>` : row('Contact', x.contact)) : ''}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Excursions', t.excursions, x => `<b>${esc(x.title || 'Excursion')}</b>${row('When', [x.date ? calFull(x.date) : '', x.time].filter(Boolean).join(' '))}${row('Where', x.location)}${row('Booked with', x.company)}${row('Booking ref', x.ref)}${row('Price', holNum(x.price) != null ? money(holNum(x.price)) : '')}`);
   h += block('Booked with', t.bookings, b => `<b>${esc(b.company || 'Company')}</b>${row('Covers', b.covers)}${row('Booking ref', b.ref)}${row('Price', holNum(b.price) != null ? money(holNum(b.price)) : '')}${row('Contact', b.contact)}`);
-  if (t.notes) h += `<h4 class="hol-h">Notes</h4><p class="hol-notes">${esc(t.notes)}</p>`;
-  h += `<h4 class="hol-h">Booking documents</h4>${G.viewer ? rowFiles('hol|' + t.id, t.files) || '<p class="muted">None attached.</p>' : filesHtml('hol|' + t.id, t.files)}`;
-  h += `<div class="hol-acts"><button type="button" class="btn primary" data-act="hol-edit" data-id="${esc(t.id)}">Edit holiday</button>${sp ? `<button type="button" class="btn" data-act="itin-open" data-id="${esc(t.id)}">Print itinerary</button>` : ''}<button type="button" class="btn ghost danger" data-act="hol-del" data-id="${esc(t.id)}">Delete</button></div>`;
-  return `<div class="hol-d">${h}</div>`;
+  const notes = t.notes ? `<h4 class="hol-h">Notes</h4><p class="hol-notes">${esc(t.notes)}</p>` : '';
+  const docs = `<h4 class="hol-h">Booking documents</h4>${G.viewer ? rowFiles('hol|' + t.id, t.files) || '<p class="muted">None attached.</p>' : filesHtml('hol|' + t.id, t.files)}`;
+  const acts = `<div class="hol-acts"><button type="button" class="btn primary" data-act="hol-edit" data-id="${esc(t.id)}">Edit holiday</button>${sp ? `<button type="button" class="btn" data-act="itin-open" data-id="${esc(t.id)}">Print itinerary</button>` : ''}<button type="button" class="btn ghost danger" data-act="hol-del" data-id="${esc(t.id)}">Delete</button></div>`;
+  // before: what's left to sort out; during: today first, money last; after: the record
+  const order = ph === 'before' ? [head, holReadyHtml(t, sp), cash, docs, days, h, notes] : ph === 'during' ? [alerts, head, holNowHtml(t, sp), docs, days, h, notes, cash] : [head, cash, days, h, notes, docs];
+  return `<div class="hol-d">${order.join('')}${acts}</div>`;
 }
 function holDrawer() { // called by viewCalendar: the open holiday, if any
   const k = pickOf('calendar'); if (!k || !k.startsWith('hol:')) return;
@@ -3874,9 +4005,9 @@ function itinHtml(t) {
       ...byDate(t.parking, 'inDate').map(x => [lines('Parking', e(x.company), e(x.type)), lines(x.inDate ? esc('Drop off ' + itinDay(x.inDate) + (x.inTime ? ' ' + x.inTime : '')) : '', x.outDate ? esc('Pick up ' + itinDay(x.outDate) + (x.outTime ? ' ' + x.outTime : '')) : ''), e(x.airport), lines(ref(x.ref), esc(pr(x.price)))])]),
     excursions: () => tidy(['Date', 'What', 'Meeting point', 'Details'], byDate(t.excursions, 'date').map(x => [x.date ? esc(itinDay(x.date)) + (x.time ? `<small>${e(x.time)}</small>` : '') : '', e(x.title), e(x.location), lines(e(x.company), ref(x.ref), esc(pr(x.price)))])),
     days: () => {
-      const rows = [], ds = [...new Set([...(t.parking || []).map(p => p.inDate), ...(t.transfers || []).map(x => x.date)].filter(d => d && d < sp.start))].sort();
+      const rows = [], ds = [...new Set([...(t.parking || []).flatMap(p => [p.inDate, p.outDate]), ...(t.transfers || []).map(x => x.date)].filter(d => d && (d < sp.start || d > sp.end)))];
       for (let k = sp.start, n = 0; k <= sp.end && n < 120; k = addDays(k, 1), n++) ds.push(k);
-      for (const d of ds) {
+      for (const d of ds.sort()) {
         const it = holItemsOn(d, t).filter(x => x.kind !== 'pay' && x.kind !== 'checkin').map(x => ({ x, s: x.time || (/^Check in/.test(x.text) ? '23:59' : '00:00') })).sort((a, b) => a.s.localeCompare(b.s)).map(a => a.x), where = holWhere(t, d), last = rows[rows.length - 1];
         const plan = holShort((t.days || {})[d]), free = !it.length && !plan;
         if (free && o.join && last && last.free && last.where === where) { last.to = d; continue; }
@@ -4328,7 +4459,7 @@ function closeDrawer(fromHistory) {
   const p = drawerShown && drawerShown.split('|')[0]; if (!p) return;
   if (drawerHist && !fromHistory) { history.back(); return; } // the popstate below does the closing
   drawerHist = false; setWide(false);
-  if (p === 'insurance') S.polTab = null; else setPick(p, null);
+  setPick(p, null);
   render();
 }
 window.addEventListener('popstate', () => { if (drawerShown) { drawerHist = false; closeDrawer(true); } });
@@ -4691,11 +4822,10 @@ async function sortDrop(group) {
     for (const l of lists) {
       const g = l.dataset.group, keys = sortItems(l).map(x => x.dataset.sortItem);
       for (const k of keys) {
-        const ok = k.startsWith('note:') ? g !== 'purchases' : k.startsWith('item:') ? g === 'purchases' : g === 'home';
-        if (!ok) { render(); toast(k.startsWith('item:') ? 'Purchases stay in Purchases.' : k.startsWith('b:') ? 'That card stays in the Home section.' : 'Cards you add can go in Home, Subscriptions or Other.', true); return; }
+        if (k.startsWith('item:') !== (g === 'purchases')) { render(); toast(k.startsWith('item:') ? 'Purchases stay in Purchases.' : 'Cards you add can\'t go in Purchases.', true); return; }
         if (k.startsWith('note:')) { const n = h.notes.find(x => 'note:' + x.id === k); if (n && noteGroup(n) !== g) { n.group = g; moved = true; } }
       }
-      next[g] = g === 'purchases' ? mergeOrder(homeOrder((h.items || []).map(i => 'item:' + i.id), 'purchases'), keys) : keys;
+      next[g] = g === 'purchases' ? mergeOrder(homeOrder((h.items || []).map(i => 'item:' + i.id), 'purchases'), keys) : g === 'home' ? [...(prev.home || []).filter(k => k.startsWith('b:')), ...keys] : keys;
     }
     S.layout = Object.assign({}, S.layout, { homeCards: Object.assign(prev, next) });
     if (moved) S.home = h;
@@ -4818,6 +4948,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'ov-ledger') {
     $('#led-h').closest('.panel').scrollIntoView({ behavior: scrollHow(), block: 'start' });
   } else if (act === 'go') {
+    if (el.dataset.r === 'documents') S.docsView = 'all';
     location.hash = '#' + el.dataset.r;
   } else if (act === 'en-kind') {
     S.enKind = el.dataset.k; render();
@@ -4879,8 +5010,8 @@ document.addEventListener('click', async e => {
     const id = el.dataset.id; setPick('savings', id); S.savFor = null;
     if (location.hash !== '#savings') location.hash = '#savings'; else render();
   } else if (act === 'go-note') {
-    const id = el.dataset.id; setColl('note:' + id, false); setPick('home', 'note:' + id);
-    if (location.hash !== '#home') location.hash = '#home'; else render();
+    const id = el.dataset.id; const pg = notePage(((S.home || {}).notes || []).find(n => n.id === id)); setColl('note:' + id, false); setPick(pg, 'note:' + id);
+    if (location.hash !== '#' + pg) location.hash = '#' + pg; else render();
     setTimeout(() => { const nm = document.querySelector(`.note-name[data-id="${id}"]`); if (nm) { nm.closest('.note-card').scrollIntoView({ block: 'center' }); nm.closest('.note-card').classList.add('flash'); } }, 250);
   } else if (act === 'pick') {
     const p = el.dataset.p, k = el.dataset.k, open = pickOf(p) !== k;
@@ -4889,9 +5020,11 @@ document.addEventListener('click', async e => {
     closeDrawer();
   } else if (act === 'drawer-go') {
     const p = drawerShown && drawerShown.split('|')[0], k = el.dataset.k; if (!p || !k) return;
-    if (p === 'insurance') S.polTab = k;
-    else { setPick(p, k); const c = k.startsWith('b:') ? 'home-' + k.slice(2) : /^(note|prop):/.test(k) ? k : null; if (c) setColl(c, false); }
+    setPick(p, k); const c = k.startsWith('b:') ? 'home-' + k.slice(2) : /^(note|prop):/.test(k) ? k : null; if (c) setColl(c, false);
     render();
+  } else if (act === 'id-go') { // from the renewals list to that person's date box
+    const [, pid, f] = el.dataset.k.split(':'), box = document.querySelector(`[data-act="idoc"][data-id="${CSS.escape(pid)}"][data-f="${f}"]`);
+    if (box) { box.scrollIntoView({ behavior: scrollHow(), block: 'center' }); box.focus({ preventScroll: true }); }
   } else if (act === 'go-pick') {
     setPick(el.dataset.p, el.dataset.k); if (el.dataset.c) setColl(el.dataset.c, false);
     if (location.hash !== '#' + el.dataset.r) location.hash = '#' + el.dataset.r; else render();
@@ -4954,7 +5087,7 @@ document.addEventListener('click', async e => {
   } else if (act === 'note-add') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; h.notes = h.notes || [];
     const n = { id: uid(), name: '', text: '', group: ['home', 'subs'].includes(el.dataset.g) ? el.dataset.g : 'other' }; if (n.group === 'subs') n.every = 'month'; h.notes.push(n);
-    setColl('note:' + n.id, false); setPick('home', 'note:' + n.id); S.home = h; render();
+    setColl('note:' + n.id, false); setPick(notePage(n), 'note:' + n.id); S.home = h; render();
     const nm = document.querySelector(`.note-name[data-id="${n.id}"]`); if (nm) nm.focus();
     try { await saveHome(); toast('Card added. Give it a name.'); } catch {}
   } else if (act === 'del-item') {
@@ -4962,9 +5095,9 @@ document.addEventListener('click', async e => {
     deleteCard('item|' + id, armedNow, async () => { const h = clone(S.home) || {}; h.items = (h.items || []).filter(x => x.id !== id); setPick('home', null); S.home = h; render(); await saveHome(); return 'Item deleted.'; });
   } else if (act === 'home-hide' || act === 'home-show') {
     const hid = new Set((S.layout && S.layout.homeHidden) || []); const id = el.dataset.id;
-    if (act === 'home-hide') { hid.add(id); setPick('home', null); } else hid.delete(id);
+    if (act === 'home-hide') { hid.add(id); setPick(BUILTIN_PAGE[id], null); } else hid.delete(id);
     S.layout = Object.assign({}, S.layout, { homeHidden: [...hid] }); render();
-    try { await saveFin('layout'); toast(act === 'home-hide' ? `${HOME_BUILTIN[id]} card removed. Its details are kept: put it back with + ${HOME_BUILTIN[id]} at the top of Home.` : `${HOME_BUILTIN[id]} card is back.`); } catch {}
+    try { await saveFin('layout'); toast(act === 'home-hide' ? `${HOME_BUILTIN[id]} card removed. Its details are kept: put it back with + ${HOME_BUILTIN[id]} on this page.` : `${HOME_BUILTIN[id]} card is back.`); } catch {}
   } else if (act === 'en-second') {
     S.enSecond = true; render();
   } else if (act === 'sol-add' || act === 'sol-edit') {
@@ -5023,6 +5156,10 @@ document.addEventListener('click', async e => {
     S.orphansErr = false; S.orphans = null; render();
   } else if (act === 'doc-del') {
     const o = fileOwner(el.dataset.t), f = o && (o.obj.files || []).find(x => x.id === el.dataset.fid); if (f) askDeleteDoc(f, el.dataset.t);
+  } else if (act === 'docs-view') {
+    S.docsView = el.dataset.v; if (route() !== 'documents') { S.docsQ = S.docsSect = ''; location.hash = '#documents'; } else { render(); const b = document.querySelector(`[data-act="docs-view"][data-v="${S.docsView}"]`); if (b) b.focus({ preventScroll: true }); }
+  } else if (act === 'left-add') {
+    openLink(el.dataset.fid);
   } else if (act === 'left-del') {
     const f = (S.orphans || []).find(x => x.id === el.dataset.fid); if (f) askDeleteDoc(f, null);
   } else if (act === 'gone-clear') {
@@ -5183,6 +5320,7 @@ document.addEventListener('input', e => {
   else if (t.id === 'docs-q') { S.docsQ = t.value; render(); }
   else if (t.classList.contains('note-text')) t.rows = Math.min(30, Math.max(3, t.value.split('\n').length + 1)); // grows as you type
 });
+document.addEventListener('change', e => { if (e.target.id === 'docs-sect') { S.docsSect = e.target.value; e.target.blur(); render(); $('#docs-sect').focus({ preventScroll: true }); } });
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.act === 'doc-keep') {
@@ -5254,8 +5392,8 @@ document.addEventListener('change', async e => {
   } else if (t.dataset.act === 'note-f') {
     const h = clone(S.home) || { items: [], services: [], boiler: {} }; const n = (h.notes || []).find(x => x.id === t.dataset.id); if (!n) return;
     const f = t.dataset.f; n[f] = f === 'text' ? t.value.replace(/\s+$/, '') : f === 'cost' ? (t.value === '' ? null : Math.max(0, Math.round(parseFloat(t.value) * 100) / 100)) : (t.value.trim() || null);
-    S.home = h; S.pendingRender = true;
-    try { await saveHome(); toast({ name: 'Name saved.', company: 'Company saved.', account: 'Account saved.', expiry: 'Date saved.', cost: 'Cost saved.', every: 'Saved.' }[f] || 'Notes saved.'); } catch {}
+    S.home = h; S.pendingRender = true; if (f === 'group') { t.blur(); render(); }
+    try { await saveHome(); toast({ name: 'Name saved.', company: 'Company saved.', account: 'Account saved.', expiry: 'Date saved.', cost: 'Cost saved.', every: 'Saved.', group: 'Card moved.' }[f] || 'Notes saved.'); } catch {}
   } else if (t.dataset.act === 'sol-f') {
     const h = solDoc(), f = t.dataset.f, g = t.dataset.g; let v = t.value.trim();
     const box = g ? (h.solar.system[g] = Object.assign({}, h.solar.system[g])) : h.solar.system;

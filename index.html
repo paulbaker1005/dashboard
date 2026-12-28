@@ -83,6 +83,7 @@ button{cursor:pointer}
 .btn:hover{background:var(--surface-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 .btn.primary:hover{filter:brightness(1.07)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .btn.small{padding:5px 9px;font-size:13px;border-radius:8px}
 .btn.ghost{border-color:transparent;background:transparent}
 .btn.danger{color:var(--bad)}
@@ -417,6 +418,8 @@ tr.editing td{background:var(--accent-soft)}
 .del-acts{flex-wrap:wrap}.del-acts .btn[hidden],.bn-notch[hidden]{display:none}
 .toast button{margin-left:12px;border:0;background:none;color:inherit;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer;padding:4px 2px}
 .act-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}.act-banner>span:first-child{flex:1 1 260px}.act-btns{display:flex;gap:8px}
+.doc-bar{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap;margin-bottom:16px}.doc-bar .sav-filter{margin:0}.doc-n{color:var(--muted);font-weight:500;font-variant-numeric:tabular-nums}
+.doc-bar select{padding:7px 9px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font-size:13px;max-width:100%}
 .doc-sec{margin-bottom:20px}.doc-list{list-style:none;margin:0;padding:0}
 .doc-row{display:grid;grid-template-columns:minmax(0,1fr) 160px 220px;gap:8px 16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.doc-row.two{grid-template-columns:minmax(0,1fr) auto}.doc-row:last-child{border-bottom:0}
 .doc-main{min-width:0;overflow-wrap:anywhere;font-size:14px}.doc-main a{color:var(--fg);font-weight:500}.doc-main small{display:block;color:var(--muted);font-size:12px;margin-top:2px}.doc-main .chip{font-style:normal;margin-top:6px;display:inline-block}
@@ -507,6 +510,12 @@ table.items-t td{vertical-align:top}
 @media (max-width:1023px){.kpis.kpis-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .kpis:not(.sticky){padding-bottom:20px;border-bottom:1px solid var(--line)}
 .home-group{padding-bottom:6px}
+.home-group.builtin{margin-top:20px}
+.cv-list{list-style:none;margin:0;padding:0}.cv-list li{border-bottom:1px solid var(--line)}.cv-list li:last-child{border-bottom:0}
+.cv-row{display:grid;grid-template-columns:96px minmax(0,1fr) auto;gap:4px 14px;align-items:center;width:100%;min-height:44px;padding:8px 0;border:0;background:none;color:var(--fg);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.cv-row:hover .cv-l b{color:var(--accent)}.cv-d{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.cv-l{min-width:0;overflow-wrap:anywhere}.cv-l b{font-weight:600}.cv-l small{display:block;color:var(--muted);font-size:12px}.cv-row .chip{font-style:normal}
+.cv-more{margin-top:8px;min-height:32px}
+@media (max-width:699px){.cv-row{grid-template-columns:minmax(0,1fr) auto}.cv-d{grid-row:2;grid-column:1/-1}.cv-row{gap:0 12px}.doc-row.loose{grid-template-columns:minmax(0,1fr)}.doc-row.loose .doc-acts{justify-content:flex-start}}
 .home-group+.home-group{border-top:1px solid var(--line);padding-top:20px}
 .grp-h{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .grp-h h3{margin:0;font-family:var(--font-display);font-size:17px}
@@ -836,9 +845,15 @@ button.cal-tag{cursor:pointer;min-height:36px;background:var(--surface);color:va
 .hol-head div{display:flex;flex-direction:column;gap:2px;min-width:0}.hol-head b{font-size:17px}.hol-head span{font-size:13px;color:var(--muted)}
 .hol-money{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.hol-money div{padding:10px;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:2px}.hol-money span{font-size:12px;color:var(--muted)}.hol-money b{font-size:16px;font-variant-numeric:tabular-nums}.hol-money .owe b{color:var(--warn)}
 .hol-h{font-size:14px;margin:6px 0 0}
+.hol-count{margin-left:auto;align-self:center;text-align:right;font-size:15px;white-space:nowrap}
+.hol-ready{padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}.hol-ready-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}.hol-ready-h .hol-h{margin:0;font-size:15px}
+.hol-ready ul{list-style:none;margin:0;padding:0}.hol-ready li{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid var(--line);font-size:13px}.hol-ready li>span{flex:1;min-width:0}.hol-ready li b{font-weight:600}.hol-ready li small{display:block;color:var(--muted);font-size:12px;white-space:pre-line;margin-top:2px}.hol-ready li .btn{flex:none}
+.hol-ready li i{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:700;background:var(--surface-2);color:var(--muted)}.hol-ready li.bad i{background:var(--bad-soft);color:var(--bad)}.hol-ready li.warn i{background:var(--warn-soft);color:var(--warn)}.hol-ready li.ok i{background:var(--good-soft);color:var(--good)}.hol-ready li.bad b{color:var(--bad)}
+.hol-today{padding:12px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:12px;display:flex;flex-direction:column;gap:6px;font-size:14px}.hol-today .hol-h{margin:0;font-size:15px}.hol-today>small{color:var(--muted);font-size:12px}
+.hol-hands{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:8px}.hol-hand{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;overflow-wrap:anywhere}.hol-hand a{display:inline-block;padding:3px 0;color:var(--accent)}.hol-today .cal-t:empty{display:none}.hol-notes{overflow-wrap:anywhere}
 .hol-pays{display:flex;flex-direction:column;gap:6px}.hol-pay{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.hol-pay>span{display:flex;flex-direction:column;min-width:0}.hol-pay small{font-size:12px;color:var(--muted)}.hol-pay.bad{border-color:var(--bad)}.hol-pay.warn{border-color:var(--warn)}.hol-pay.good small{color:var(--good)}
 .hol-days{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.hol-day{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);font-size:13px}.hol-day:last-child{border-bottom:0}.hol-day.free{color:var(--muted)}.hol-day-h{font-weight:600}
+.hol-day{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);font-size:13px}.hol-day:last-child{border-bottom:0}.hol-day.free{color:var(--muted)}.hol-day.now{background:var(--surface-2)}.hol-day-h small{display:block;color:var(--accent);font-size:11px}.hol-day-h{font-weight:600}
 .hol-it{display:flex;gap:8px}.hol-it .cal-t{min-width:40px;color:var(--muted)}
 .hol-box{padding:10px 12px;border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;gap:4px;font-size:13px}
 .hol-kv{display:flex;justify-content:space-between;gap:10px}.hol-kv span{color:var(--muted)}.hol-kv b{font-weight:600;text-align:right}
@@ -1501,6 +1516,20 @@ body.itin-on{overflow:hidden}
   </div>
 </div>
 
+<!-- All documents: link a file that's already in the Documents folder to a card -->
+<div class="sheet-back" id="link-sheet" hidden>
+  <div class="sheet">
+    <h3>Add to a card</h3>
+    <p class="note" id="link-name"></p>
+    <label class="field"><span>Card</span><select id="link-to"></select></label>
+    <p class="note">This only links the file. It stays where it is in OneDrive.</p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-act="close-sheet">Cancel</button>
+      <button type="button" class="btn primary" id="link-ok" disabled>Add</button>
+    </div>
+  </div>
+</div>
+
 <!-- Data feeds: when each last ran and how to fix it -->
 <div class="sheet-back" id="feeds-sheet" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="feeds-title">
@@ -1537,6 +1566,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-28f"></script>
+<script src="app.js?v=2026-12-28g"></script>
 </body>
 </html>
