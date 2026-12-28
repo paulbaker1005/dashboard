@@ -1036,6 +1036,18 @@ body::before{background:var(--bg)}
   .top::after{background:linear-gradient(var(--bg),transparent)}
   .kpis.sticky{top:var(--hdr-h,64px)}
 }
+/* phones and tablets: the everyday buttons are big enough for a thumb */
+@media (max-width:1023px){
+  .ov-quick{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:8px;margin:-6px 0 14px}.ov-quick .btn{min-height:46px;justify-content:center;padding:8px 4px;font-size:14px}
+  .kpis.sticky .kpi.hero .tile-btn{display:none}
+  .top .theme-btn{min-width:44px;min-height:44px;justify-content:center}
+  #main :is(.btn,.sf,.subtabs a){min-height:44px}#main .cyc-btn{position:relative;min-height:30px}#main .cyc-btn::after{content:"";position:absolute;inset:-7px 0}
+  body.ov-ro .ov-quick{grid-template-columns:1fr}
+  .act-row .due-x,.info-row .due-x{width:44px;min-height:44px}.ov-fact,.ov-pays,.info-row button:first-child{min-height:44px}
+  .bill{min-height:44px}.bill .tick::after{inset:-12px -10px}
+  :is(.bill,.inc-row) .icon-btn{position:relative}:is(.bill,.inc-row) .icon-btn::after{content:"";position:absolute;inset:-8px -9px}
+}
+@media (max-width:420px){.ov-fact{gap:8px}.ov-fact-n{flex-basis:62px}.ov-fact .ev-bar{width:36px}.ov-fact .ev-line{gap:6px}}
 @media (max-width:860px){.ov-now{grid-template-columns:minmax(0,1fr)}.ov-now,.ov-left{gap:14px}}
 /* phones: the tiles scroll away with the page; a small copy then slides out from under the header. It floats over the
    page and never changes its height, so nothing jumps */
@@ -1503,6 +1515,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-28d"></script>
+<script src="app.js?v=2026-12-28e"></script>
 </body>
 </html>
