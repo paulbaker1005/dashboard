@@ -110,6 +110,27 @@ main{padding-block:20px 24px}
 body.ov-ro #main :is([data-act=open-sync],[data-act=clear-paid],[data-act=open-add],[data-act=edit-line],[data-act=cycle-open],[data-act=inc-edit],.dh){display:none}
 body.ov-ro #main .tick{pointer-events:none;cursor:default}
 
+/* top of the Overview */
+.ov-cyc{margin-bottom:10px}.ov-cyc-h{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:13px}.ov-cyc-d{color:var(--muted)}.ov-cyc-n{margin-left:auto;color:var(--muted)}.ov-cyc-n b{color:var(--fg)}.ov-cyc .progress{margin:8px 0 0;height:6px;background:var(--line)}
+.cyc-name{display:none}body.ov-ro .cyc-name{display:inline}
+.ov-now{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start;margin-bottom:20px}
+.ov-quick{display:none}
+.act-n{background:var(--warn-soft);color:var(--warn);font-size:12px;font-weight:700;border-radius:999px;padding:1px 9px}
+.act-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.act-row{--a:var(--warn);display:flex;align-items:stretch;border-radius:12px;background:var(--warn-soft);border-left:4px solid var(--a);overflow:hidden}.act-row.bad{--a:var(--bad);background:var(--bad-soft)}
+.act-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:48px;padding:8px 10px;border:0;background:none;color:var(--fg);font:inherit;font-size:14px;text-align:left}button.act-main{cursor:pointer}
+.act-main svg{flex:none;color:var(--a)}.act-main span{flex:1;min-width:0;overflow-wrap:anywhere}.act-main b{display:block;font-weight:600}.act-main small{display:block;font-size:12px;color:var(--muted)}.act-main em{flex:none;font-style:normal;font-weight:700;font-size:13px;color:var(--a)}
+.act-row .due-x,.info-row .due-x{flex:none;width:40px;padding:0;font-size:17px}
+.ov-clear{margin:0;color:var(--muted);font-size:14px}
+.ov-left{display:flex;flex-direction:column;gap:20px;min-width:0}.panel.ov-facts{display:grid;gap:2px;padding-block:10px}.ov-fact .ev-line .muted,.ov-fact .chip{white-space:nowrap}
+.ov-fact{display:flex;align-items:center;gap:12px;width:100%;min-height:36px;padding:4px 0;border:0;background:none;color:var(--fg);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.ov-fact-n{flex:0 0 72px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ov-fact .ev-line,.ov-bins{flex:1;min-width:0;margin:0}
+.ov-bins{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ov-bins i{width:12px;height:12px;border-radius:4px;background:var(--bn);box-shadow:0 0 0 1px var(--line-strong)}
+.ov-pays,.info-row button:first-child{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;border:0;background:none;color:var(--fg);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.ov-pays{min-height:40px;padding:8px 10px;border-radius:10px;background:var(--surface-2);margin-bottom:12px}
+.ov-later{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}.info-row{display:flex;align-items:center}.info-row button:first-child{flex:1;min-width:0;min-height:36px;padding:4px 0}.info-row small{flex:none;color:var(--muted);font-size:12px}
+.ov-stack .panel{scroll-margin-top:calc(var(--hdr-h,64px) + 120px)}
+
 /* month bar */
 .monthbar{display:flex;align-items:center;gap:8px;margin-bottom:16px;flex-wrap:wrap}
 .monthbar h2{font-size:22px;font-weight:600;letter-spacing:-.02em;min-width:9ch}
@@ -1011,6 +1032,7 @@ body::before{background:var(--bg)}
   .top::after{background:linear-gradient(var(--bg),transparent)}
   .kpis.sticky{top:var(--hdr-h,64px)}
 }
+@media (max-width:860px){.ov-now{grid-template-columns:minmax(0,1fr)}.ov-now,.ov-left{gap:14px}}
 /* phones: the tiles scroll away with the page; a small copy then slides out from under the header. It floats over the
    page and never changes its height, so nothing jumps */
 @media (max-width:699px){
@@ -1477,6 +1499,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-28a"></script>
+<script src="app.js?v=2026-12-28c"></script>
 </body>
 </html>

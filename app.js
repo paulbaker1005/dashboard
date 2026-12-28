@@ -683,6 +683,46 @@ function bankNote(t, budget, inc) {
   return `<small class="bank${off && !inc ? ' late' : ''}" title="${esc(tip)}">${BANK_IC}${inc ? 'In' : 'Paid'} ${esc(shortD(t.date))}${off ? ` · ${esc(money(a))}` : ''}</small>`;
 }
 const BANK_IC = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 10l9-6 9 6M5 10v8M19 10v8M9 10v8M15 10v8M3 20h18"/></svg>';
+/* ---------- top of the Overview: the pay month, what needs doing, and what's coming up ---------- */
+function ovCycle(cyc) {
+  const len = dayDiff(cyc.end, cyc.start) + 1, day = Math.min(len, Math.max(1, dayDiff(todayISO(), cyc.start) + 1)), left = len - day + 1;
+  const [name, dates] = cyc.label.split(' · ');
+  return `<section class="ov-cyc" aria-label="Pay month"><div class="ov-cyc-h"><button type="button" class="cyc-btn" data-act="cycle-open" title="Set when your pay month starts">${esc(name)}${PENCIL}</button><b class="cyc-name">${esc(name)}</b><span class="ov-cyc-d">${esc(dates)}</span>${cyc.early ? '<span class="chip">Pay came early</span>' : ''}<span class="ov-cyc-n">Day ${day} of ${len} · <b>${left} day${left === 1 ? '' : 's'}</b> to the next</span></div>
+    <div class="progress" role="progressbar" aria-label="How far through the ${cyc.on ? 'pay month' : 'month'}" aria-valuemin="0" aria-valuemax="${len}" aria-valuenow="${day}"><span style="width:${(day / len * 100).toFixed(1)}%"></span></div>
+    ${!cyc.on ? '<span class="cyc-hint">Paid at the end of the month? Set your pay month.</span>' : ''}</section>`;
+}
+// phones: the three things you're most likely to have opened the page to do
+const ovQuick = () => `<div class="ov-quick"><button type="button" class="btn" data-act="open-sync">Update balance</button><button type="button" class="btn" data-act="open-add">+ Payment</button><button type="button" class="btn" data-act="cal-new">+ Event</button></div>`;
+// needs you: overdue or due within 14 days, or a passport problem. Birthdays and calendar events are only ever for information
+const needsYou = r => r.kind !== 'cal' && r.kind !== 'bd' && r.kind !== 'docs' && (!!r.tone || r.days <= 14);
+const dueX = r => `<button type="button" class="due-x" data-act="due-hide" data-rid="${esc(r.rid)}" data-date="${esc(r.date)}" aria-label="Dismiss ${esc(r.label)}" title="Dismiss">×</button>`;
+const ACT_I = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>';
+function ovAction(late) {
+  const row = (tone, title, sub, act, tag, x) => `<li class="act-row ${tone}">${act ? `<button type="button" class="act-main" ${act}>` : '<div class="act-main">'}${ACT_I}<span><b>${esc(title)}</b><small>${esc(sub)}</small></span>${tag ? `<em>${esc(tag)}</em>` : ''}${act ? '</button>' : '</div>'}${x || ''}</li>`;
+  const fw = S.mode === 'graph' ? feedWarn() : null, rows = [];
+  if (fw) rows.push(row('bad', fw.short, fw.long, '', ''));
+  const due = dueList.filter(needsYou);
+  for (const r of due) rows.push(row(r.tone || (r.days < 0 ? 'bad' : 'warn'), r.label, [r.detail, fmtDate(r.date)].filter(Boolean).join(' · '), dueAction(r), r.tag || (r.days >= 0 && r.days > 14 ? '' : dueWhen(r.days)), dueX(r)));
+  if (late.length) rows.push(row('warn', late.length === 1 ? `${late[0]}: ${S.txns ? 'not seen in the bank' : 'not ticked'}` : `${late.length} payments ${S.txns ? 'not seen in the bank' : 'not ticked'}`, (late.length === 1 ? '' : late.slice(0, 4).join(', ') + (late.length > 4 ? ` and ${late.length - 4} more` : '') + ' · ') + 'More than 3 days late', 'data-act="ov-ledger"', ''));
+  const gone = goneFiles().filter(x => !(G.viewer && x.t.startsWith('line|')));
+  if (gone.length) rows.push(row('warn', gone.length === 1 ? 'A document is no longer in OneDrive' : `${gone.length} documents are no longer in OneDrive`, gone.slice(0, 3).map(x => x.f.name).join(', '), 'data-act="go" data-r="documents"', ''));
+  if (!G.viewer) for (const k of oldKeys()) rows.push(row('warn', `${policyName(k)}: the new policy has started`, 'Keep or delete the old one', 'data-act="go" data-r="insurance"', ''));
+  return `<section class="panel ov-act${rows.length ? '' : ' none'}" aria-labelledby="act-h"><div class="panel-h"><h3 id="act-h">Needs action</h3>${rows.length ? `<span class="act-n">${rows.length}</span>` : ''}</div>${rows.length ? `<ul class="act-list">${rows.join('')}</ul>` : `<p class="ov-clear">${feedWaiting() ? 'Checking the bank feed…' : 'Nothing needs you right now.'}</p>`}</section>`;
+}
+function ovFacts() { // the cars' batteries and the next bins
+  const cars = ((S.insurance || {}).vehicles || []).map(v => ({ v, l: evLine(v) })).filter(x => x.l);
+  const nb = S.bins && Array.isArray(S.bins.days) ? S.bins.days.map(d => d && d.date).filter(d => d >= todayISO() && binsOn(d).length).sort()[0] : null;
+  const facts = cars.map(({ v, l }) => `<button type="button" class="ov-fact" data-act="go" data-r="insurance"><span class="ov-fact-n">${esc(v.owner || 'Car')}</span>${l}</button>`).join('')
+    + (nb ? `<button type="button" class="ov-fact" data-act="go" data-r="calendar"><span class="ov-fact-n">Next bins</span><span class="ov-bins">${binsOn(nb).map(b => `<i class="${binCls(b)}"></i>`).join('')}<b>${esc(binText(binsOn(nb)))}</b><span class="muted">${nb === todayISO() ? 'today' : daysUntil(nb) === 1 ? 'tomorrow' : esc(calDay(nb))}</span></span></button>` : '');
+  return facts ? `<section class="panel ov-facts" aria-label="Cars and bins">${facts}</section>` : '';
+}
+function ovSoon(soon, wk) { // for information: plain rows, no warning colours
+  const later = dueList.filter(r => !needsYou(r) && !((r.kind === 'cal' || r.kind === 'bd') && r.days < 7)); // those are already in the 7 days
+  return `<section class="panel ov-soon" aria-labelledby="soon-h"><div class="panel-h"><h3 id="soon-h">Coming up</h3><span class="right">Next 7 days</span></div>
+    ${soon.length ? `<button type="button" class="ov-pays" data-act="ov-ledger"><span>${soon.length} payment${soon.length === 1 ? '' : 's'} due by ${esc(calDay(wk))}</span><b>${esc(money(sum(soon, x => x.i.amount), true))}</b></button>` : ''}
+    ${calUpcoming(7, true)}
+    ${later.length ? `<div class="ov-later"><div class="cal-up-h">Later</div>${later.map(r => `<div class="info-row"><button type="button" ${dueAction(r)}><span>${esc(r.label)}</span><small>${esc(r.kind === 'docs' ? 'review' : fmtDate(r.date))}</small></button>${dueX(r)}</div>`).join('')}</div>` : ''}</section>`;
+}
 function viewOverview() {
   const cyc = payCycle(), k = cyc.key;
   const its = items();
@@ -703,11 +743,11 @@ function viewOverview() {
   const net = bal ? bal.value + toCome - toPay : null;
   // until the bank files arrive: payments seen in the bank aren't ticked yet, and on a new device the balance may be an old typed-in one
   const wait = feedWaiting(), waitTx = wait && !S.txns, waitBal = wait && !S.feed, upd = '<span class="val wait">Updating…</span>';
-  let h = `<section class="kpis sticky" aria-label="Key figures">
+  let h = ovCycle(cyc) + `<section class="kpis sticky" aria-label="Key figures">
       <div class="kpi hero"><span class="lab">Balance today</span>${waitBal ? upd : `<span class="val">${bal ? esc(money(bal.value)) : '—'}</span>`}
         <span class="sub">${waitBal ? '&nbsp;' : bal ? esc(balLine(bal)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && feedWarn() ? ` <span class="chip warn" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</span>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
-      <div class="kpi">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span>${waitTx ? `${upd}<span class="sub">&nbsp;</span>` : `<span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span>`}</div>
       <div class="kpi">${KI('left', 'good')}<span class="lab">Left after bills</span>${waitTx || waitBal ? upd : `<span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span>`}<span class="sub">${waitTx || waitBal ? '&nbsp;' : toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
+      <div class="kpi">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span>${waitTx ? `${upd}<span class="sub">&nbsp;</span>` : `<span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span>`}</div>
       <div class="kpi">${KI('trend', 'violet')}<span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
     </section>`;
 
@@ -715,7 +755,6 @@ function viewOverview() {
   const groups = ['Spending', 'Savings', 'Bills'];
   const extra = [...new Set(its.map(i => i.group))].filter(g => !groups.includes(g));
   let led = `<section class="panel" aria-labelledby="led-h"><div class="panel-h"><h3 id="led-h">Regular Payments</h3><span class="right">${esc(money(paidAmt, true))} of ${esc(money(planned, true))} paid</span><button class="btn small ${S.armedClear ? 'danger' : ''}" data-act="clear-paid" title="Untick every payment for this month">${S.armedClear ? 'Tap again to clear' : 'Clear all'}</button><button class="btn small" data-act="open-add" title="Add a one-off payment in or out">+ Payment</button><button class="btn small" data-act="edit-line" data-id="">Add line</button></div>
-    <div class="cyc-line"><button type="button" class="cyc-btn" data-act="cycle-open" title="Set when your pay month starts">${esc(cyc.label)}${PENCIL}</button>${cyc.early ? '<span class="chip">Pay came early</span>' : ''}${!cyc.on ? '<span class="cyc-hint">Paid at the end of the month? Set your pay month.</span>' : ''}</div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${paidAmt}"><span style="width:${planned ? (paidAmt / planned * 100).toFixed(1) : 0}%"></span></div>`;
   if (incs.length) {
     const nIn = incs.length;
@@ -773,6 +812,9 @@ function viewOverview() {
     </div></section>`;
 
 
+  const late = waitTx ? [] : [...incs.filter(x => !x.got && lateDays(x.exp) > 3).map(x => x.inc.name), ...states.filter(x => !x.st.paid && lateDays(x.exp) > 3).map(x => x.i.name)];
+  const t0 = todayISO(), wk = addDays(t0, 6), soon = waitTx ? [] : states.filter(x => !x.st.paid && x.exp && x.exp >= t0 && x.exp <= wk);
+  h += ovQuick() + `<div class="ov-now"><div class="ov-left">${ovAction(late)}${ovFacts()}</div>${ovSoon(soon, wk)}</div>`;
   const PANELS = { budget: led, split: splitHtml };
   const withHandle = html => html.replace('<div class="panel-h">', `<div class="panel-h"><button class="dh" data-drag="ov" aria-label="Move this box: drag, or use the arrow keys" title="Drag to move this box">${GRIP}</button>`);
   h += `<div class="ov-stack" data-sort-list="ov" data-col="order">${ovLayout().filter(id => PANELS[id]).map(id => `<div class="ov-item" data-sort-item="${id}">${withHandle(PANELS[id])}</div>`).join('')}</div>`;
@@ -879,7 +921,7 @@ function renderDue() {
   const fresh = due.filter(r => dueSeen()[r.rid] !== r.date).length; // new since you last opened Coming up
   const bn = $('#bell-n'); if (bn) { bn.hidden = !fresh; bn.textContent = fresh; }
   if (railPop === 'bell') paintPop();
-  el.hidden = !due.length;
+  el.hidden = !due.length || route() === 'overview'; // the Overview has them in Needs action and Coming up
   if (!due.length) { el.innerHTML = ''; return; }
   const short = l => l.replace('Car insurance', 'Car ins.').replace('Warranty · ', '').replace(' · ', ' ');
   const shown = due.slice(0, 3);
@@ -1324,8 +1366,9 @@ function askOldPolicy(key) {
   }, { title: `Delete the old ${policyName(key)} policy?`, keep: () => keepOld(key),
     body: `${o.r.insurer || 'The old policy'}, started ${fmtDate(o.r.start)}.${n ? ` Do you want to delete the policy and its ${n === 1 ? 'document' : n + ' documents'}?` : ''} Keep it if you still need it to prove your no-claims years, or if a claim is open.` });
 }
-const oldBanner = () => ['house', ...((S.insurance || {}).vehicles || []).map(v => v.policyKey).filter(Boolean)].map(key => {
-  const o = oldPolicy(key); if (!o) return ''; const n = (o.r.files || []).length;
+const oldKeys = () => ['house', ...((S.insurance || {}).vehicles || []).map(v => v.policyKey).filter(Boolean)].filter(k => oldPolicy(k));
+const oldBanner = () => oldKeys().map(key => {
+  const o = oldPolicy(key), n = (o.r.files || []).length;
   return `<section class="banner act-banner" aria-label="Old policy"><span><b>${esc(policyName(key))}: the new policy has started.</b> The old one (${esc([o.r.insurer, 'from ' + fmtDate(o.r.start)].filter(Boolean).join(', '))}${n ? `, with ${n} document${n === 1 ? '' : 's'}` : ''}) is still saved.</span><span class="act-btns"><button type="button" class="btn small" data-act="old-ask" data-key="${esc(key)}">Delete it…</button><button type="button" class="btn small" data-act="old-keep" data-key="${esc(key)}">Keep it</button></span></section>`; }).join('');
 
 /* ---------- All documents (#documents): every attached file, files left behind in OneDrive, and recently deleted cards ---------- */
@@ -4065,12 +4108,10 @@ function render() {
     main.innerHTML = '<div class="empty" style="padding:60px 0">Loading your budget, balance and transactions…</div>';
     return;
   }
-  const fw = r === 'overview' && S.mode === 'graph' ? feedWarn() : null; // shown on phones too, where the tile has no room
-  if (fw) banner = `<div class="banner feed-banner" role="status"><b>${esc(fw.short)}.</b> ${esc(fw.long)}</div>`;
   if (r === 'overview' && G.viewer) banner += '<div class="banner ro-banner" role="note"><b>View only.</b> You can see the Overview but not change it. The other tabs can be edited as usual.</div>';
   if (S.mode === 'local') banner = '<div class="banner">Not connected to OneDrive yet (the page still needs its Microsoft client ID, see SETUP.md). Changes are kept in this browser only.</div>';
-  banner += choiceBanner() + goneBanner();
-  if (r === 'insurance' || (r === 'overview' && !G.viewer)) banner += oldBanner();
+  banner += choiceBanner() + (r === 'overview' ? '' : goneBanner()); // the Overview lists these under Needs action
+  if (r === 'insurance') banner += oldBanner();
   const qid = document.activeElement && SEARCH_IDS.includes(document.activeElement.id) ? document.activeElement.id : null;
   const selStart = qid ? document.activeElement.selectionStart : 0;
   main.dataset.view = r;
@@ -4671,7 +4712,9 @@ document.addEventListener('click', async e => {
   if (act !== 'bell' && act !== 'gear' && railPop && !el.closest('#rail-pop .pop-keep')) closePop();
   const armedNow = () => { const did = el.dataset.did; if (S.armedDelete !== did) { S.armedDelete = did; render(); return false; } S.armedDelete = null; return true; };
   const armedIn = ctx => { if (!ctx.armed) { ctx.armed = true; el.textContent = 'Tap again to delete'; return false; } return true; };
-  if (act === 'go') {
+  if (act === 'ov-ledger') {
+    $('#led-h').closest('.panel').scrollIntoView({ behavior: scrollHow(), block: 'start' });
+  } else if (act === 'go') {
     location.hash = '#' + el.dataset.r;
   } else if (act === 'en-kind') {
     S.enKind = el.dataset.k; render();
@@ -4706,7 +4749,7 @@ document.addEventListener('click', async e => {
     const live = new Map(renewals().map(r => [r.rid, r.date]));
     for (const k of Object.keys(hid)) if (live.get(k) !== hid[k]) delete hid[k];
     hid[el.dataset.rid] = el.dataset.date;
-    S.layout = Object.assign({}, S.layout, { dueHide: hid }); renderDue();
+    S.layout = Object.assign({}, S.layout, { dueHide: hid }); if (route() === 'overview') render(); else renderDue();
     saveFin('layout').then(() => toast("Dismissed. It won't show again unless its date changes."), () => {});
   } else if (act === 'mort-add') {
     const mo = mortDoc();
