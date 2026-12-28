@@ -85,12 +85,121 @@ function applyData(d) {
   if (d && d.kind === 'household-finances-data' && !d.bin) S.bin = [];
  
 }
-function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(snapshot())); } catch {} }
-function loadLocal() { try { const v = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); if (v) applyData(v); } catch {} }
+function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(snapshot())); return true; } catch { return false; } }
+function loadLocal() { try { const v = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); if (v) { applyData(v); return true; } } catch {} return false; }
+/* ---------- changes not in OneDrive yet ----------
+   G.base is the text of the OneDrive copy this device last had. From the first unsaved change until it's saved, that text is also kept
+   on the device (PEND_KEY), next to the changed copy (LS_KEY). When OneDrive turns out to hold a newer copy, the three are compared:
+   what only one side changed is taken from that side, and a record changed on both waits for you to choose (CHOICE_KEY). */
+const PEND_KEY = 'household-finances-unsaved-v1', CHOICE_KEY = 'household-finances-choices-v1';
+const fileTag = () => G.driveId + '|' + G.itemId;
+function setPend(base) {
+  G.dirty = base != null;
+  try { if (G.dirty) localStorage.setItem(PEND_KEY, JSON.stringify({ file: fileTag(), base })); else localStorage.removeItem(PEND_KEY); return true; } catch { return false; }
+}
+function loadPend() { // on opening the page: changes a closed page never managed to save
+  try { const p = JSON.parse(localStorage.getItem(PEND_KEY) || 'null'); if (p && p.file === fileTag() && typeof p.base === 'string') { G.base = p.base; G.dirty = true; } } catch {}
+}
+const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
+function same(a, b) { // equal whatever the order of the fields; missing and null count as the same
+  if (a == null || b == null) return a == null && b == null;
+  if (typeof a !== 'object' || typeof b !== 'object') return a === b;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => same(x, b[i]));
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(k => same(a[k], b[k]));
+}
+const idList = l => Array.isArray(l) && l.every(x => isObj(x) && x.id != null) && new Set(l.map(x => x.id)).size === l.length;
+// one record that must stay in one piece (a balance and its date, a tariff and its end date), not merged field by field
+const WHOLE = /^(account|home\/boiler|home\/energy\/(elec|gas|exp)|home\/solar\/system\/\w+)$/;
+function merge3(base, mine, theirs, path, out) {
+  if (same(mine, base) || same(mine, theirs)) return theirs;
+  if (same(theirs, base)) return mine;
+  const record = (isObj(mine) && mine.id != null) || (isObj(theirs) && theirs.id != null) || WHOLE.test(path.join('/'));
+  if (!record && isObj(mine) && isObj(theirs)) {
+    const r = {}, b = isObj(base) ? base : {};
+    for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) { const v = merge3(b[k], mine[k], theirs[k], [...path, k], out); if (v !== undefined) r[k] = v; }
+    return r;
+  }
+  if (idList(mine) && idList(theirs) && (base == null || idList(base)) && (mine.length || theirs.length)) {
+    const at = l => new Map((l || []).map(x => [x.id, x])), b = at(base), m = at(mine), t = at(theirs);
+    const both = l => l.map(x => x.id).filter(id => b.has(id) && m.has(id) && t.has(id));
+    const moved = !same(both(mine), both(base || [])) && same(both(theirs), both(base || [])); // only this device changed the order
+    const [first, then] = moved ? [mine, theirs] : [theirs, mine];
+    return [...new Set([...first, ...then].map(x => x.id))].map(id => merge3(b.get(id), m.get(id), t.get(id), [...path, { id }], out)).filter(x => x != null);
+  }
+  if (path[0] === 'layout') return mine; // the order of cards and tabs: the latest arrangement wins
+  out.push({ path, mine: mine === undefined ? null : mine });
+  return theirs;
+}
+const choices = () => { try { const c = JSON.parse(localStorage.getItem(CHOICE_KEY) || 'null'); return c && c.file === fileTag() && Array.isArray(c.list) ? c.list : []; } catch { return []; } };
+function setChoices(list) { try { if (list.length) localStorage.setItem(CHOICE_KEY, JSON.stringify({ file: fileTag(), list })); else localStorage.removeItem(CHOICE_KEY); return true; } catch { return false; } }
+// take in the copy just read from OneDrive, keeping whatever this device hasn't saved yet
+function takeCopy(text, etag) {
+  const theirs = text.trim() ? JSON.parse(text) : {};
+  if (G.dirty) {
+    let base = {}; try { base = JSON.parse(G.base || '{}'); } catch {}
+    const mine = snapshot(), out = []; for (const d of [base, mine]) for (const k of ['kind', 'version', 'savedAt']) { if (theirs[k] == null) delete d[k]; else d[k] = theirs[k]; }
+    const merged = merge3(base, mine, theirs, [], out);
+    if (out.length && !setChoices([...choices(), ...out.map(c => Object.assign({ key: uid() }, c))])) throw { code: 'storage' }; // never drop your version if it can't be kept
+    applyData(merged);
+  } else applyData(theirs);
+  G.base = text; G.etag = etag;
+  saveLocal();
+  if (G.dirty) setPend(text);
+}
+/* the choice itself: a banner on every page until each one is settled */
+const CH_SECT = { budget: 'Budget', account: 'Balance', insurance: 'Cover', pensions: 'Pension', paid: 'Payments ticked', home: 'Home', mortgages: 'Mortgage', savings: 'Savings', bin: 'Deleted cards', cal: 'Calendar', months: 'One-off payments', labels: 'Names on screen' };
+const chName = o => isObj(o) ? o.name || o.title || o.what || o.desc || o.owner || o.label || '' : '';
+function chAt(doc, path) { return path.reduce((o, p) => o == null ? undefined : isObj(p) ? (Array.isArray(o) ? o.find(x => x && x.id === p.id) : undefined) : o[p], doc); }
+function chPut(doc, path, v) {
+  let o = doc;
+  path.forEach((p, i) => {
+    const last = i === path.length - 1, next = path[i + 1];
+    if (isObj(p)) {
+      const n = o.findIndex(x => x && x.id === p.id);
+      if (last) { if (v == null) { if (n >= 0) o.splice(n, 1); } else if (n >= 0) o[n] = v; else o.push(v); }
+      else { if (n < 0) o.push({ id: p.id }); o = o[n < 0 ? o.length - 1 : n]; }
+    } else if (last) { if (v == null) delete o[p]; else o[p] = v; }
+    else { if (o[p] == null) o[p] = isObj(next) ? [] : {}; o = o[p]; }
+  });
+}
+const chWord = k => { const s = String(k).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return s[0].toUpperCase() + s.slice(1); };
+const chVal = v => v == null || v === '' ? 'empty' : v === true ? 'Yes' : v === false || v === 'no' ? 'No' : Array.isArray(v) ? `${v.length} ${v.length === 1 ? 'entry' : 'entries'}` : isObj(v) ? 'details' : /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : String(v).slice(0, 80);
+function chSide(v, other) {
+  if (v == null) return '<p class="muted">Deleted or empty</p>';
+  if (!isObj(v)) return `<p>${esc(chVal(v))}</p>`;
+  const ks = [...new Set([...Object.keys(v), ...Object.keys(other || {})])].filter(k => k !== 'id' && !same(v[k], (other || {})[k])), show = ks.slice(0, 6);
+  return `<dl>${show.map(k => `<div><dt>${esc(chWord(k))}</dt><dd>${esc(chVal(v[k]))}</dd></div>`).join('')}</dl>${ks.length > 6 ? `<p class="muted">and ${ks.length - 6} more</p>` : ''}`;
+}
+function choiceBanner() {
+  const n = S.mode === 'graph' ? choices().length : 0; if (!n) return '';
+  return `<div class="banner choice-banner" role="status"><span><b>${n === 1 ? 'One of your changes needs' : n + ' of your changes need'} a decision.</b> The same thing was also changed on another device. Your version is kept here until you choose.</span><button type="button" class="btn small" data-act="choice-open">Choose</button></div>`;
+}
+function paintChoices() {
+  const l = choices(), doc = snapshot();
+  $('#choice-list').innerHTML = l.map(c => {
+    const now = chAt(doc, c.path), last = c.path[c.path.length - 1];
+    const nm = chName(c.mine) || chName(now) || (c.path.length > 1 && !isObj(last) ? c.path[0] === 'paid' ? (items().find(i => i.id === last) || {}).name || 'A payment' : chWord(last) : '');
+    return `<section class="choice"><h4>${esc([CH_SECT[c.path[0]] || chWord(c.path[0]), nm].filter(Boolean).join(' · '))}</h4><div class="choice-two">
+      <div><b>Yours, from this device</b>${chSide(c.mine, now)}<button type="button" class="btn small" data-act="choice-mine" data-key="${esc(c.key)}">Use mine</button></div>
+      <div><b>The other device's</b>${chSide(now, c.mine)}<button type="button" class="btn small" data-act="choice-theirs" data-key="${esc(c.key)}">Keep this one</button></div></div></section>`; }).join('');
+}
+async function choose(key, useMine) {
+  const l = choices(), c = l.find(x => x.key === key); if (!c) return;
+  if (useMine) { const doc = clone(snapshot()); chPut(doc, c.path, c.mine); applyData(doc); }
+  // your version leaves the waiting list only once the changed copy is safely kept on this device
+  const p = useMine ? writeDoc() : Promise.resolve();
+  setChoices(l.filter(x => x !== c));
+  if (l.length > 1) paintChoices(); else closeSheets();
+  render();
+  try { await p; toast(useMine ? 'Your version is saved.' : "Kept the other device's version."); } catch {}
+}
 // every change saves the whole file, a moment later, once (rapid changes are batched)
 function writeDoc() {
-  saveLocal();
+  const kept = saveLocal();
   if (S.mode !== 'graph') return Promise.resolve();
+  G.rev = (G.rev || 0) + 1;
+  if (!G.dirty) G.kept = setPend(G.base || '{}') && kept; else G.kept = kept && G.kept !== false;
   setSync('Saving…');
   if (!G.pending) G.pending = new Promise((res, rej) => setTimeout(() => { G.pending = null; flush().then(res, rej); }, 500));
   return G.pending;
@@ -108,41 +217,54 @@ async function gfetch(url, opts = {}) {
   const t = await token();
   return fetch(url, Object.assign({}, opts, { headers: Object.assign({ Authorization: 'Bearer ' + t }, opts.headers || {}), cache: 'no-store' }));
 }
-async function flush() {
-  if (G.saving) await G.saving.catch(() => {});
-  const body = JSON.stringify(snapshot(), null, 1);
-  G.saving = (async () => {
-    // If-Match: only save over the version this device last saw, so a change made elsewhere is never overwritten
-    const r = await gfetch(`${itemUrl()}/content`, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, G.etag ? { 'If-Match': G.etag } : {}), body });
-    if (r.status === 412) { await loadRemote(true); toast('This was changed on another device, so the latest copy has been loaded. Please make your last change again.', true); throw { code: 'conflict' }; }
-    if (!r.ok) throw { code: 'http', status: r.status };
-    const j = await r.json(); G.etag = j.eTag || j['@odata.etag'] || null;
+function flush() { // one save at a time, in order
+  G.saving = Promise.resolve(G.saving).catch(() => {}).then(async () => {
+    for (let n = 0; ; n++) {
+      const rev = G.rev, body = JSON.stringify(snapshot(), null, 1);
+      // If-Match: only save over the version this device last saw, so a change made elsewhere is never overwritten
+      const r = await gfetch(`${itemUrl()}/content`, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, G.etag ? { 'If-Match': G.etag } : {}), body });
+      if (r.status === 412 && n < 3) { const c = await fetchCopy(); if (!c) throw { code: 'http', status: 404 }; takeCopy(c.text, c.meta.eTag || null); render(); continue; } // changed on another device: put both together, then save again
+      if (!r.ok) throw { code: 'http', status: r.status };
+      const j = await r.json(); G.etag = j.eTag || j['@odata.etag'] || null; G.base = body;
+      setPend(G.rev === rev ? null : body); // something changed while this was being saved: that part is still to go
+      break;
+    }
     setSync('Saved to OneDrive');
     saveDueList(); // keep the phone-alert list in step with what you just changed
-  })();
+  });
   return G.saving.catch(e => {
-    if (e && e.code !== 'conflict') { setSync('Not saved'); toast('Couldn\'t save to OneDrive. Your change is kept on this device; it will save with your next change once you\'re online.', true); }
+    setSync('Not saved');
+    toast(G.kept ? "Couldn't save to OneDrive. Your change is kept on this device and will be saved when you're back online." : "Couldn't save to OneDrive, and this device has no room to keep the change. Leave this page open until it saves.", true);
     throw e;
   });
 }
-async function loadRemote(quiet) {
+// try again to save what's still waiting
+function saveWaiting() { if (G.dirty && !G.pending && S.mode === 'graph') writeDoc().catch(() => {}); }
+window.addEventListener('online', saveWaiting);
+async function fetchCopy() { // the data file as it is in OneDrive now; null if it's gone
   const m = await gfetch(itemUrl());
-  if (m.status === 404) { localStorage.removeItem(FILE_KEY); G.driveId = G.itemId = null; return showSetup(); }
+  if (m.status === 404) return null;
   if (!m.ok) throw { code: 'http', status: m.status };
   const meta = await m.json();
   const url = meta['@microsoft.graph.downloadUrl'];
   const c = url ? await fetch(url, { cache: 'no-store' }) : await gfetch(`${itemUrl()}/content`);
   if (!c.ok) throw { code: 'http', status: c.status };
-  const text = await c.text();
-  applyData(text.trim() ? JSON.parse(text) : {});
-  G.etag = meta.eTag || null; G.folder = meta.parentReference && meta.parentReference.driveId && meta.parentReference.id ? meta.parentReference : null;
-  saveLocal(); S.mode = 'graph'; S.loadedFin = S.loadedMonths = true;
+  return { meta, text: await c.text() };
+}
+async function loadRemote() {
+  const c = await fetchCopy();
+  if (!c) { localStorage.removeItem(FILE_KEY); G.driveId = G.itemId = null; return showSetup(); }
+  const meta = c.meta;
+  takeCopy(c.text, meta.eTag || null);
+  G.folder = meta.parentReference && meta.parentReference.driveId && meta.parentReference.id ? meta.parentReference : null;
+  S.mode = 'graph'; S.loadedFin = S.loadedMonths = true;
   setSync('Saved to OneDrive');
   render();
   loadFeed(meta.parentReference);
   checkViewer();
   checkFiles();
   loadPlans();
+  saveWaiting(); // changes an earlier visit couldn't save
 }
 /* ---------- bank balance feed: balances.csv, copied into the Dashboard folder each morning ---------- */
 // the file comes from the bank feed service (timestamp,account,balance,currency). Its own Petty Cash and Undeposited Funds
@@ -336,7 +458,7 @@ async function createOwnFile() {
   const r = await gfetch(`${GRAPH}/me/drive/root:/${CONFIG.filePath.split('/').map(encodeURIComponent).join('/')}:/content?@microsoft.graph.conflictBehavior=fail`,
     { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot(), null, 1) });
   if (!r.ok) throw { code: 'http', status: r.status };
-  const j = await r.json(); setFile(j.parentReference.driveId, j.id); G.etag = j.eTag;
+  const j = await r.json(); setFile(j.parentReference.driveId, j.id); G.etag = j.eTag; G.base = JSON.stringify(snapshot());
 }
 async function graphErr(r) { // Microsoft's own reason, for the error message
   try { const j = await r.json(); return (j.error && (j.error.code + ': ' + (j.error.message || ''))) || ''; } catch { return ''; }
@@ -382,8 +504,8 @@ async function refreshOnReturn() {
   try {
     const m = await gfetch(itemUrl()); if (!m.ok) return;
     const meta = await m.json();
-    if (meta.eTag && meta.eTag !== G.etag) { await loadRemote(true); toast('Updated with changes from another device.'); }
-    else await loadFeed(meta.parentReference); // loadRemote already reloads the feed
+    if (meta.eTag && meta.eTag !== G.etag) { await loadRemote(); toast('Updated with changes from another device.'); }
+    else { saveWaiting(); await loadFeed(meta.parentReference); } // loadRemote already does both
   } catch {}
 }
 document.addEventListener('visibilitychange', refreshOnReturn);
@@ -3947,7 +4069,7 @@ function render() {
   if (fw) banner = `<div class="banner feed-banner" role="status"><b>${esc(fw.short)}.</b> ${esc(fw.long)}</div>`;
   if (r === 'overview' && G.viewer) banner += '<div class="banner ro-banner" role="note"><b>View only.</b> You can see the Overview but not change it. The other tabs can be edited as usual.</div>';
   if (S.mode === 'local') banner = '<div class="banner">Not connected to OneDrive yet (the page still needs its Microsoft client ID, see SETUP.md). Changes are kept in this browser only.</div>';
-  banner += goneBanner();
+  banner += choiceBanner() + goneBanner();
   if (r === 'insurance' || (r === 'overview' && !G.viewer)) banner += oldBanner();
   const qid = document.activeElement && SEARCH_IDS.includes(document.activeElement.id) ? document.activeElement.id : null;
   const selStart = qid ? document.activeElement.selectionStart : 0;
@@ -4872,8 +4994,13 @@ document.addEventListener('click', async e => {
   } else if (act === 'signin') {
     const hint = signinHint(); // go straight to your account; the account picker only for a first sign-in
     G.msal.loginRedirect(hint ? { scopes: CONFIG.scopes, loginHint: hint } : { scopes: CONFIG.scopes, prompt: 'select_account' });
+  } else if (act === 'choice-open') {
+    paintChoices(); openSheet('choice-sheet');
+  } else if (act === 'choice-mine' || act === 'choice-theirs') {
+    choose(el.dataset.key, act === 'choice-mine');
   } else if (act === 'signout') {
-    try { localStorage.removeItem(LS_KEY); localStorage.removeItem(FEED_KEY); localStorage.removeItem(FILE_KEY); localStorage.removeItem(HINT_KEY); if (window.caches) await caches.delete(PLAN_CACHE); } catch {} // signing out stops the automatic sign-in too
+    if ((G.dirty || choices().length) && !S.outSure) { askConfirm('Sign out and lose your changes?', "Some changes on this device aren't in OneDrive yet, or are waiting for you to choose. Signing out removes them.", 'Sign out anyway', () => { S.outSure = true; $('#signout-btn').click(); }); return; }
+    try { localStorage.removeItem(PEND_KEY); localStorage.removeItem(CHOICE_KEY); localStorage.removeItem(LS_KEY); localStorage.removeItem(FEED_KEY); localStorage.removeItem(FILE_KEY); localStorage.removeItem(HINT_KEY); if (window.caches) await caches.delete(PLAN_CACHE); } catch {} // signing out stops the automatic sign-in too
     G.msal.logoutRedirect({ account: G.account, postLogoutRedirectUri: location.origin + location.pathname });
   } else if (act === 'setup-create') {
     el.disabled = true; setupMsg('Creating your data file in OneDrive…');
@@ -5122,10 +5249,10 @@ async function boot() {
   }
   try { sessionStorage.removeItem(AUTO_KEY); if (G.account.username) localStorage.setItem(HINT_KEY, G.account.username); } catch {}
   $('#signout-btn').hidden = false;
-  loadLocal(); loadFeedLocal(); // show the last copy straight away while OneDrive loads
+  const cached = loadLocal(); loadFeedLocal(); // show the last copy straight away while OneDrive loads
   try {
     const saved = JSON.parse(localStorage.getItem(FILE_KEY) || 'null');
-    if (saved) { G.driveId = saved.driveId; G.itemId = saved.itemId; }
+    if (saved) { G.driveId = saved.driveId; G.itemId = saved.itemId; if (cached) loadPend(); }
     else if (!(await locateOwnFile())) return showSetup();
     await loadRemote();
   } catch (e) { showError(e); }
