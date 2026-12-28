@@ -492,7 +492,6 @@ table.items-t td{vertical-align:top}
 @media (max-width:1000px){.ins-cards{grid-template-columns:repeat(auto-fill,minmax(max(210px,calc((100% - 14px) / 2)),1fr))}}
 @media (max-width:640px){.ins-cards{grid-template-columns:1fr}}
 .kpis.kpis-4{grid-template-columns:repeat(4,minmax(0,1fr))}
-@media (max-width:1180px){body.drawer-open .kpis.kpis-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:1023px){.kpis.kpis-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .kpis:not(.sticky){padding-bottom:20px;border-bottom:1px solid var(--line)}
 .home-group{padding-bottom:6px}
@@ -855,7 +854,6 @@ button.cal-tag{cursor:pointer;min-height:36px;background:var(--surface);color:va
   :root{--rail-w:68px;--insp-w:420px}
   html.rail-open{--rail-w:220px}
   body{padding-left:var(--rail-w);transition:padding 400ms var(--spring)}
-  body.drawer-open{padding-right:var(--insp-w);overflow:visible}
   .wrap{max-width:1240px;padding-left:32px;padding-right:32px}
   main{padding-block:28px 24px}
   .top .theme-btn{display:none}
@@ -884,9 +882,7 @@ button.cal-tag{cursor:pointer;min-height:36px;background:var(--surface);color:va
   .rail-pop[hidden]{display:none}
 
   /* the details panel docks flush right instead of floating over the page */
-  .drawer-back{left:auto;width:var(--insp-w);background:transparent;z-index:11}
-  body:not(.insp-wide) .drawer-back .scrim{display:none}
-  .drawer{width:100%;box-shadow:none;border-left:1px solid var(--line);background:var(--surface)}
+  .drawer{width:var(--insp-w);border-left:1px solid var(--line);background:var(--surface)}
   .drawer-h{padding-top:10px;min-height:60px}
   .drawer-wide{display:inline-grid}
   .drawer-b{padding:18px 20px 24px}
@@ -900,7 +896,15 @@ button.cal-tag{cursor:pointer;min-height:36px;background:var(--surface);color:va
   body:not(.insp-wide) .drawer-b :is(.boiler-f .date-f:first-child,.tri-form .tri-note,.tri-form .btn){grid-column:1/-1}
   body:not(.insp-wide) .drawer-b .hint-inline{margin-left:0;width:100%}
 }
-@media (min-width:1024px) and (max-width:1439px){
+/* 1280px and wider: the details dock beside the page. From 1024 to 1279px there isn't room for the menu, the page and the
+   details side by side, so they slide over the page instead and it keeps its width (press outside them, or Esc, to close) */
+@media (min-width:1280px){
+  body.drawer-open{padding-right:var(--insp-w);overflow:visible}
+  body:not(.insp-wide) .drawer-back{left:auto;width:var(--insp-w);background:transparent;z-index:11}
+  body:not(.insp-wide) .drawer-back .scrim{display:none}
+  .drawer{box-shadow:none}
+}
+@media (min-width:1280px) and (max-width:1439px){
   body.drawer-open .grid{grid-template-columns:minmax(0,1fr)}
   body.drawer-open .wrap{padding-left:24px;padding-right:24px}
 }
@@ -1499,6 +1503,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-28c"></script>
+<script src="app.js?v=2026-12-28d"></script>
 </body>
 </html>

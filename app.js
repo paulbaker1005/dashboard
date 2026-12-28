@@ -4208,7 +4208,7 @@ function paintDrawer() {
         <button type="button" class="icon-btn drawer-wide" data-act="drawer-wide" aria-label="${inspWide ? 'Back to the side panel' : 'Open larger'}" title="${inspWide ? 'Back to the side panel' : 'Open larger'}">${inspWide ? DR_SHRINK : DR_GROW}</button>
         <button type="button" class="icon-btn drawer-x" data-act="drawer-close" aria-label="Close" title="Close">${DR_X}</button></span></header>
     <div class="drawer-b">${d.body}</div>`;
-  dr.setAttribute('aria-modal', String(!DESK.matches || inspWide));
+  dr.setAttribute('aria-modal', String(!DOCK.matches || inspWide));
   dr.querySelector('.drawer-b').scrollTop = sc;
   if (fresh) {
     back.classList.remove('out'); back.hidden = false; document.body.classList.add('drawer-open');
@@ -4218,7 +4218,7 @@ function paintDrawer() {
   }
   drawerShown = id;
 }
-const DESK = matchMedia('(min-width:1024px)');
+const DOCK = matchMedia('(min-width:1280px)'); // wide enough for the menu, the page and the details side by side; narrower than this the details slide over the page
 let inspWide = false;
 const DR_GROW = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-8 8M10 20H4v-6"/></svg>';
 const DR_SHRINK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/></svg>';
