@@ -600,7 +600,7 @@ body.drawer-open{overflow:hidden}
 .sol-chart svg{display:block;width:100%;height:auto}
 .sc-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin-bottom:6px;align-items:center}
 .sc-legend span{display:inline-flex;align-items:center;gap:6px}
-.sc-free{fill:#DB2777;background:#DB2777}.perk-sec{margin:18px 0}
+.sc-free{fill:#DB2777;background:#DB2777}.perk-sec{margin:18px 0}.perk-quick{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.perk-quick .chip-btn{min-height:40px;padding:6px 14px}.perk-sum{margin:0 0 10px;font-size:14px}
 .sc-car{fill:var(--violet);background:var(--violet)}
 .sc-key{width:10px;height:10px;border-radius:3px;display:inline-block}
 .sc-imp{fill:var(--s-imp);background:var(--s-imp)} .sc-gen{fill:var(--s-gen);background:var(--s-gen)} .sc-exp{fill:var(--s-exp);background:var(--s-exp)}
@@ -1308,12 +1308,14 @@ body.itin-on{overflow:hidden}
 <div class="sheet-back" id="perk-sheet" hidden>
   <form class="sheet" id="perk-form" autocomplete="off">
     <h3 id="perk-title">Add free electricity time</h3>
-    <div class="field"><label for="perk-date">Date</label><input id="perk-date" type="date" required></div>
+    <div class="field"><label for="perk-date">Date it starts</label><input id="perk-date" type="date" required></div>
+    <div class="perk-quick" id="perk-quick" role="group" aria-label="Quick times"></div>
     <div class="row2">
       <div class="field"><label for="perk-start">Starts</label><input id="perk-start" type="time" required></div>
       <div class="field"><label for="perk-end">Ends</label><input id="perk-end" type="time" required></div>
     </div>
-    <p class="note">Grid power used between these times is costed at 0p. An end time at or before the start means it ran into the next day; a whole day is 00:00 to 00:00. You can add one before it happens or afterwards.</p>
+    <p class="perk-sum" id="perk-sum" aria-live="polite"></p>
+    <p class="note">Grid power used in this time is costed at 0p. An overnight one is a single entry: use the date it starts. For a whole day, use 00:00 to 00:00.</p>
     <div class="sheet-actions">
       <button type="button" class="btn ghost danger" id="perk-del" data-act="perk-del" style="margin-right:auto">Delete</button>
       <button type="button" class="btn" data-act="close-sheet">Cancel</button>
@@ -1594,6 +1596,6 @@ body.itin-on{overflow:hidden}
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=2026-12-29b"></script>
+<script src="app.js?v=2026-12-29c"></script>
 </body>
 </html>

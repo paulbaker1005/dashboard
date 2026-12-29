@@ -2533,9 +2533,10 @@ function inOff(m, e) { // is minute m inside an off-peak window?
   return w.some(([a, b]) => a <= b ? m >= a && m < b : m >= a || m < b);
 }
 // Free electricity: one-off times when the supplier charges nothing for grid import, typed in by hand and kept in
-// home.energy.perks [{id, date, start, end}]. An end at or before the start means it ran past midnight.
+// home.energy.perks [{id, date, start, end}]. An end at or before the start means it ran past midnight;
+// 23:59 counts as midnight.
 const dayMin = iso => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d) / 6e4; };
-const perkSpan = p => { const a = tmin(p.start), b = tmin(p.end); return [dayMin(p.date) + a, dayMin(p.date) + b + (b <= a ? 1440 : 0)]; };
+const perkSpan = p => { const a = tmin(p.start), b = tmin(p.end) === 1439 ? 1440 : tmin(p.end); return [dayMin(p.date) + a, dayMin(p.date) + b + (b <= a ? 1440 : 0)]; };
 const perksOn = (ds, perks) => { const a = dayMin(ds); return (perks || []).filter(p => p && p.date && p.start && p.end).map(perkSpan).filter(([x, y]) => x < a + 1440 && y > a).map(([x, y]) => [x - a, y - a]); };
 const freeShare = (m, len, spans) => Math.min(1, sum(spans, ([x, y]) => Math.max(0, Math.min(y, m + len) - Math.max(x, m))) / len); // how much of the len minutes from m was free
 // the day's import as [minute, minutes long, kWh]: the smart meter's half hours, else the 20-minute power curve scaled to the day's import
@@ -2879,9 +2880,19 @@ function perkGot(p, en) {
   }
   return o;
 }
+// the free times, oldest first, with ones that touch or overlap joined (a night typed as two halves is one), up to 24 hours long
+const perkAt = m => { const d = new Date(m * 6e4).toISOString(); return [d.slice(0, 10), d.slice(11, 16)]; };
+function perkList(perks) {
+  const out = [];
+  for (const p of (perks || []).filter(x => x && x.date && x.start && x.end).sort((x, y) => perkSpan(x)[0] - perkSpan(y)[0])) {
+    const [a, b] = perkSpan(p), last = out[out.length - 1];
+    if (last && a <= last.b && Math.max(b, last.b) - last.a <= 1440) last.b = Math.max(b, last.b); else out.push({ p, a, b });
+  }
+  return out.map(({ p, a, b }) => { const [date, start] = perkAt(a); return Object.assign({}, p, { date, start, end: perkAt(b)[1] }); });
+}
 const PERK_SHOW = 6;
 function perksHtml() {
-  const en = enDoc().energy, all = (en.perks || []).slice().sort((x, y) => (y.date + y.start).localeCompare(x.date + x.start)), sup = enSupplier(en, 'elec');
+  const en = enDoc().energy, all = perkList(en.perks).reverse(), sup = enSupplier(en, 'elec');
   const now = new Date(), nowM = dayMin(isoOf(now)) + now.getHours() * 60 + now.getMinutes(), got = all.map(p => perkGot(p, en)), known = got.filter(Boolean);
   const tk = sum(known, g => g.kwh), ts = known.length && known.every(g => g.save != null) ? sum(known, g => g.save) : null, n = S.perkAll ? all.length : PERK_SHOW;
   return `<section class="panel perk-sec" aria-labelledby="perk-h"><div class="panel-h"><h3 id="perk-h">Free electricity</h3><button type="button" class="btn small right" data-act="perk-add">Add free time</button></div>
@@ -2897,22 +2908,36 @@ function perksHtml() {
 }
 let perkCtx = null;
 function openPerk(id) {
-  const p = (enDoc().energy.perks || []).find(x => x.id === id); perkCtx = { id: p ? p.id : null, armed: false };
+  const l = perkList(enDoc().energy.perks), p = l.find(x => x.id === id), last = l[l.length - 1] || { start: '23:00', end: '06:00' }; perkCtx = { id: p ? p.id : null, armed: false };
   $('#perk-title').textContent = p ? 'Change free electricity time' : 'Add free electricity time';
-  $('#perk-date').value = p ? p.date : todayISO(); $('#perk-start').value = p ? p.start : ''; $('#perk-end').value = p ? p.end : '';
+  $('#perk-date').value = p ? p.date : todayISO(); $('#perk-start').value = (p || last).start; $('#perk-end').value = (p || last).end;
+  // one-tap times: overnight, then the ones used lately
+  const ts = [...new Set(['23:00–06:00', ...l.slice().reverse().map(x => `${x.start}–${x.end}`)])].slice(0, 3);
+  $('#perk-quick').innerHTML = ts.map(t => `<button type="button" class="chip-btn" data-act="perk-time" data-v="${esc(t)}">${esc(t)}</button>`).join('');
+  perkSum();
   const del = $('#perk-del'); del.hidden = !p; del.textContent = 'Delete';
   openSheet('perk-sheet');
 }
+function perkSum() { // says in words what the form means, so a night that ends the next day is plain to see
+  const v = { date: $('#perk-date').value, start: $('#perk-start').value.slice(0, 5), end: $('#perk-end').value.slice(0, 5) }, o = $('#perk-sum');
+  document.querySelectorAll('#perk-quick .chip-btn').forEach(b => { const on = b.dataset.v === `${v.start}–${v.end}`; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  if (!v.date || !v.start || !v.end) { o.textContent = 'Fill in the date, start and end.'; return; }
+  const [a, b] = perkSpan(v), day = iso => fmtDate(iso, { weekday: 'short', day: 'numeric', month: 'short' }), n = b - a, h = Math.floor(n / 60), m = n % 60;
+  const [d2, t2] = perkAt(b), len = [h ? `${h} hour${h === 1 ? '' : 's'}` : '', m ? `${m} min` : ''].filter(Boolean).join(' ');
+  o.innerHTML = `Free from <b>${esc(day(v.date))}, ${esc(v.start)}</b> to <b>${esc(day(d2))}, ${esc(t2)}</b>${d2 !== v.date ? ' (next day)' : ''} · ${len}`;
+}
+$('#perk-form').addEventListener('input', perkSum);
 $('#perk-form').addEventListener('submit', async e => {
   e.preventDefault(); if (!perkCtx) return;
   const v = { date: $('#perk-date').value, start: $('#perk-start').value.slice(0, 5), end: $('#perk-end').value.slice(0, 5) };
   if (!v.date || !v.start || !v.end) { toast('Fill in the date, start and end.', true); return; }
   if (v.start === v.end && v.start !== '00:00') { toast('The start and end are the same. For a whole day, use 00:00 to 00:00.', true); return; }
-  const h = enDoc(), id = perkCtx.id, l = (h.energy.perks || []).slice(), [a, b] = perkSpan(v);
-  if (l.some(p => { if (p.id === id) return false; const [x, y] = perkSpan(p); return x < b && y > a; })) { toast('That overlaps a free time you already have. Change that one instead.', true); return; }
+  const h = enDoc(), id = perkCtx.id, l = perkList(h.energy.perks);
   const i = l.findIndex(p => p.id === id); if (i >= 0) l[i] = Object.assign({}, l[i], v); else l.push(Object.assign({ id: uid() }, v));
-  h.energy.perks = l; S.home = h; perkCtx = null; closeSheets(); render();
-  try { await saveHome(); toast(i >= 0 ? 'Free time saved.' : 'Free time added.'); } catch {}
+  const all = perkList(l), spans = all.map(perkSpan);
+  if (spans.some(([x], k) => k && x < spans[k - 1][1])) { toast('That overlaps another free time and together they pass 24 hours. Change that one instead.', true); return; }
+  h.energy.perks = all; S.home = h; perkCtx = null; closeSheets(); render();
+  try { await saveHome(); toast(all.length < l.length ? 'Saved, and joined to the free time next to it.' : i >= 0 ? 'Free time saved.' : 'Free time added.'); } catch {}
 });
 function solarSystemHtml() {
   const sy = solDoc().solar.system, r = sy.roof || {}, a = sy.bat || {};
@@ -5273,12 +5298,14 @@ document.addEventListener('click', async e => {
     openSol(act === 'sol-edit' ? el.dataset.id : null);
   } else if (act === 'perk-add' || act === 'perk-edit') {
     openPerk(act === 'perk-edit' ? el.dataset.id : null);
+  } else if (act === 'perk-time') {
+    [$('#perk-start').value, $('#perk-end').value] = el.dataset.v.split('–'); perkSum();
   } else if (act === 'perk-all') {
     S.perkAll = !S.perkAll; render();
   } else if (act === 'perk-del') {
     const id = perkCtx && perkCtx.id; if (!id) return;
     if (!perkCtx.armed) { perkCtx.armed = true; el.textContent = 'Tap again to delete'; return; }
-    const h = enDoc(); h.energy.perks = (h.energy.perks || []).filter(p => p.id !== id); S.home = h; perkCtx = null; closeSheets(); render();
+    const h = enDoc(); h.energy.perks = perkList(h.energy.perks).filter(p => p.id !== id); S.home = h; perkCtx = null; closeSheets(); render();
     try { await saveHome(); toast('Free time deleted.'); } catch {}
   } else if (act === 'sol-range') {
     S.solRange = el.dataset.v; render();
