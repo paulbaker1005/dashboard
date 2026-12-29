@@ -2532,6 +2532,24 @@ function inOff(m, e) { // is minute m inside an off-peak window?
   const w = [[tmin(e.offStart), tmin(e.offEnd)], [tmin(e.offStart2), tmin(e.offEnd2)]].filter(x => x[0] != null && x[1] != null);
   return w.some(([a, b]) => a <= b ? m >= a && m < b : m >= a || m < b);
 }
+// Free electricity: one-off times when the supplier charges nothing for grid import, typed in by hand and kept in
+// home.energy.perks [{id, date, start, end}]. An end at or before the start means it ran past midnight.
+const dayMin = iso => { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d) / 6e4; };
+const perkSpan = p => { const a = tmin(p.start), b = tmin(p.end); return [dayMin(p.date) + a, dayMin(p.date) + b + (b <= a ? 1440 : 0)]; };
+const perksOn = (ds, perks) => { const a = dayMin(ds); return (perks || []).filter(p => p && p.date && p.start && p.end).map(perkSpan).filter(([x, y]) => x < a + 1440 && y > a).map(([x, y]) => [x - a, y - a]); };
+const freeShare = (m, len, spans) => Math.min(1, sum(spans, ([x, y]) => Math.max(0, Math.min(y, m + len) - Math.max(x, m))) / len); // how much of the len minutes from m was free
+// the day's import as [minute, minutes long, kWh]: the smart meter's half hours, else the 20-minute power curve scaled to the day's import
+function impSlots(d, mt) {
+  if (mt.elec) return mt.elec.hh.map(([m, v]) => [m, 30, v]);
+  const c = (d.curve || {}).grid || []; if (d.imp == null || c.length < 2) return null;
+  const l = c.map(([m, w], i) => { const dt = Math.min(60, Math.max(1, ((c[i + 1] || [m + 20])[0]) - m)); return [m, dt, Math.max(0, w) * dt]; }), tot = sum(l, x => x[2]);
+  return l.map(([m, dt, e]) => [m, dt, tot ? e / tot * d.imp : 0]);
+}
+function freeUse(slots, spans, en) { // kWh imported free, by the rate it would have been charged at
+  const o = { off: 0, peak: 0 };
+  for (const [m, len, v] of slots) o[inOff(m, en.elec) ? 'off' : 'peak'] += v * freeShare(m, len, spans);
+  return o;
+}
 // one day's figures: the solar app's own daily figures (rec.app), or the meter-only ones saved before 13 Dec 2026.
 // Grid import is split into peak and off-peak with the meter's 20-minute power curve; prices are the tariff in force that day.
 function solDay(ds, rec, en) {
@@ -2554,6 +2572,9 @@ function solDay(ds, rec, en) {
     d.off = tot ? d.imp * o / tot : 0;
   } else if (d.imp != null) { d.off = Math.min(d.imp, d.gridBat || 0); d.est = true; } // no curve: the battery's grid top-up counts as off-peak
   d.peak = d.imp == null ? null : Math.max(0, d.imp - (d.off || 0));
+  const spans = perksOn(ds, en.perks), slots = spans.length && d.imp != null ? impSlots(d, mt) : null;
+  d.free = d.imp == null ? null : 0; let fo = 0, fp = 0;
+  if (slots) { const u = freeUse(slots, spans, en); fo = Math.min(d.off || 0, u.off); fp = Math.min(d.peak, u.peak); d.off -= fo; d.peak -= fp; d.free = fo + fp; }
   d.expMeter = false;
   if (mt.exp) { // the meter's own export for a complete day; the app's battery / solar split is kept, scaled to match it
     if (d.exp > 0) { const f = mt.exp.tot / d.exp; if (d.expSol != null) d.expSol *= f; if (d.expBat != null) d.expBat *= f; }
@@ -2565,7 +2586,9 @@ function solDay(ds, rec, en) {
     Object.assign(d, { gas: mt.gas.tot, gasHh: mt.gas.hh, gasCost: gu != null ? mt.gas.tot * gu / 100 : null, gasStd: gs != null ? gs / 100 : null }); }
   // what the solar and battery saved: home use they covered (at the peak rate) + export - the battery's grid charge (off-peak rate)
   d.avoid = d.solHome != null && d.batHome != null && pk != null ? (d.solHome + d.batHome) * pk / 100 : null;
-  d.chgCost = d.gridBat != null && op != null ? d.gridBat * op / 100 : null;
+  // (free electricity isn't timed separately for the battery, so it gets the same share of it as the whole day's import)
+  d.freeSave = pk != null && op != null ? (fo * op + fp * pk) / 100 : null;
+  d.chgCost = d.gridBat != null && op != null ? d.gridBat * (d.imp > 0 ? 1 - Math.min(1, d.free / d.imp) : 1) * op / 100 : null;
   d.gain = d.avoid != null && d.chgCost != null ? d.avoid + (d.exp != null && ex != null ? d.exp * ex / 100 : 0) - d.chgCost : null;
   d.offSave = d.off != null && pk != null && op != null ? d.off * (pk - op) / 100 : null;
   return Object.assign(d, { peakCost: d.peak != null && pk != null ? d.peak * pk / 100 : null, offCost: d.off != null && op != null ? d.off * op / 100 : null,
@@ -2596,8 +2619,9 @@ function addCar(d, all, days, en) {
   const s = carSlots(d); if (s.length < 2) return d;
   const car = Math.max(0, d.gridHome - carBase(all, days, d.ds)); if (car < 1) return d;
   const pk = rateAt(en, 'elec', 'peak', d.ds), op = rateAt(en, 'elec', 'offpeak', d.ds) ?? pk, hours = en.elec.offStart || en.elec.offStart2;
-  const cheap = hours ? sum(s.filter(([m]) => inOff(m, en.elec)), x => x[1]) / sum(s, x => x[1]) : 0;
-  d.car = car; d.carPeak = car * (1 - cheap);
+  const spans = perksOn(d.ds, en.perks), w = sum(s, x => x[1]), paid = ([m, v]) => v * (1 - freeShare(m, 20, spans)) / w;
+  const cheap = hours ? sum(s.filter(([m]) => inOff(m, en.elec)), paid) : 0;
+  d.car = car; d.carPeak = car * Math.max(0, sum(s, paid) - cheap);
   d.carCost = pk != null ? (car * cheap * op + d.carPeak * pk) / 100 : null;
   return d;
 }
@@ -2649,7 +2673,7 @@ function carHtml(list, t, view, last) {
     : `<div class="empty">No car charging ${when}.${last ? `<br>Last charged <button type="button" class="link-btn" data-act="sol-open" data-w="day" data-v="${esc(last.ds)}">${esc(fmtDate(last.ds, { weekday: 'long', day: 'numeric', month: 'long' }))}</button>: ${esc(last.car.toFixed(1))} kWh${last.carCost != null ? `, ${esc(money(last.carCost))}` : ''}.` : ''}</div>`}
     <p class="hint">Grid power only, and already included in the electricity cost above. The battery's overnight charge is measured separately, so it isn't counted here. Other heavy use while the car charges would be counted as car.${known.length < list.length ? ' Some days have no 20-minute readings, so they are left out.' : ''}</p></section>`;
 }
-const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'peakCost', 'offCost', 'standing', 'earned', 'avoid', 'chgCost', 'gain', 'offSave', 'car', 'carCost', 'carPeak', 'gas', 'gasCost', 'gasStd'];
+const SOL_SUM = ['gen', 'bat', 'roof', 'imp', 'exp', 'expSol', 'expBat', 'peak', 'off', 'free', 'freeSave', 'gridHome', 'gridBat', 'chg', 'dis', 'home', 'solHome', 'batHome', 'peakCost', 'offCost', 'standing', 'earned', 'avoid', 'chgCost', 'gain', 'offSave', 'car', 'carCost', 'carPeak', 'gas', 'gasCost', 'gasStd'];
 function solTotal(list) {
   const t = { days: list.length, est: list.some(d => d.est), meter: list.filter(d => d.meter).length, expMeter: list.filter(d => d.expMeter).length, gainDays: list.filter(d => d.gain != null).length };
   for (const k of SOL_SUM) { const v = list.filter(d => d[k] != null); t[k] = v.length ? sum(v, d => d[k]) : null; }
@@ -2667,9 +2691,10 @@ function solRange(view, at) { // [first day, last day, title, previous anchor, n
 }
 // the chart matches the summary: per bucket a solar bar (battery-system panels + roof panels), an import bar (off-peak + peak) and an export bar
 // in the day view the car's share of each hour's import has its own colour, so peak and off-peak are drawn without it (offX, peakX)
-const solBars = car => [
+const solBars = (car, free) => [
   ['gen', 'Solar', [['bat', `${LBL('solar')} panels`, 'sc-gen'], ['roof', LBL('roof'), 'sc-gen2']]],
-  ['imp', 'Imported', car ? [['off', 'Off-peak', 'sc-imp2', 'offX'], ['peak', 'Peak', 'sc-imp', 'peakX'], ['car', 'Car', 'sc-car']] : [['off', 'Off-peak', 'sc-imp2'], ['peak', 'Peak', 'sc-imp']]],
+  ['imp', 'Imported', [...(car ? [['off', 'Off-peak', 'sc-imp2', 'offX'], ['peak', 'Peak', 'sc-imp', 'peakX']] : [['off', 'Off-peak', 'sc-imp2'], ['peak', 'Peak', 'sc-imp']]),
+    ...(free ? [['free', 'Free', 'sc-free', car ? 'freeX' : 'free']] : []), ...(car ? [['car', 'Car', 'sc-car']] : [])]],
   ['exp', 'Exported', [['exp', 'Exported', 'sc-exp']]]];
 // the key's items switch their part of the bars on and off (remembered on this device)
 const SOL_HIDE_KEY = 'household-finances-sol-hide';
@@ -2693,7 +2718,7 @@ function solChart(buckets, unitLabel, opt = {}) {
     const v = shown.map(([p, , cls, draw]) => [b[draw || p] || 0, cls]);
     return v.some(x => x[0] > 0) || shown.length < parts.length ? v : [[b[k] || 0, parts[0][2]]];
   };
-  const max = Math.max(0.1, ...buckets.flatMap(b => solBars(opt.car).map(g => segs(b, g).reduce((s, x) => s + x[0], 0))));
+  const max = Math.max(0.1, ...buckets.flatMap(b => solBars(opt.car, opt.free).map(g => segs(b, g).reduce((s, x) => s + x[0], 0))));
   const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(x => max / x <= 4) || 2000, top = Math.ceil(max / step) * step;
   const W = 720, H = 220, L = 40, B = 24, T = 8, pw = W - L - 8, ph = H - B - T, bw = pw / buckets.length, gap = 2;
   const barW = Math.max(2, Math.min(14, (bw - 6) / 3 - gap)), y = v => T + ph - v / top * ph;
@@ -2713,9 +2738,9 @@ function solChart(buckets, unitLabel, opt = {}) {
   const every = Math.ceil(buckets.length / 12);
   buckets.forEach((b, i) => {
     const x0 = L + i * bw, gx = x0 + (bw - (3 * barW + 2 * gap)) / 2;
-    solBars(opt.car).forEach((grp, j) => { g += stack(gx + j * (barW + gap), segs(b, grp)); });
+    solBars(opt.car, opt.free).forEach((grp, j) => { g += stack(gx + j * (barW + gap), segs(b, grp)); });
     if (i % every === 0) g += `<text class="sc-ax" x="${x0 + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(b.lab)}</text>`;
-    const tip = `${b.tip}\n` + solBars().map(([k, l, parts]) => `${l}: ${kwh1(b[k])}${b[k] != null ? solCostTip(b, k) : ''}${parts.length > 1 && b[k] != null ? ` (${parts.map(([p, pl]) => `${pl} ${kwh1(b[p])}${solCostTip(b, p)}`).join(', ')})` : ''}`).join('\n') + (b.tip2 || '');
+    const tip = `${b.tip}\n` + solBars(false, opt.free).map(([k, l, parts]) => `${l}: ${kwh1(b[k])}${b[k] != null ? solCostTip(b, k) : ''}${parts.length > 1 && b[k] != null ? ` (${parts.map(([p, pl]) => `${pl} ${kwh1(b[p])}${solCostTip(b, p)}`).join(', ')})` : ''}`).join('\n') + (b.tip2 || '');
     g += `<rect class="sc-hit" x="${x0}" y="${T}" width="${bw}" height="${ph}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\n/g, ', '))}"/>`;
   });
   const na = k => opt.noGen && (k === 'bat' || k === 'roof');
@@ -2723,7 +2748,7 @@ function solChart(buckets, unitLabel, opt = {}) {
     : `<button type="button" class="sc-btn${solHide.has(k) ? ' off' : ''}" data-act="sol-key" data-k="${k}" aria-pressed="${!solHide.has(k)}" title="${solHide.has(k) ? 'Show' : 'Hide'} ${esc(l)}"><i class="sc-key ${cls}"></i>${esc(l)}</button>`;
   const grp = (l, ks) => ks.every(na) ? `<b>${l}</b>` : `<button type="button" class="sc-btn sc-gl${ks.every(k => solHide.has(k)) ? ' off' : ''}" data-act="sol-key" data-k="${ks.join(',')}" title="Show or hide all ${l.toLowerCase()}"><b>${l}</b></button>`;
   return `<figure class="sol-chart"><div class="sc-legend"><span class="sc-lg">${grp('Solar', ['bat', 'roof'])}${key('bat', 'sc-gen', LBL('solar'))}${key('roof', 'sc-gen2', LBL('roof'))}</span>
-      <span class="sc-lg">${grp('Imported', opt.car ? ['off', 'peak', 'car'] : ['off', 'peak'])}${key('off', 'sc-imp2', 'Off-peak')}${key('peak', 'sc-imp', 'Peak')}${opt.car ? key('car', 'sc-car', 'Car') : ''}</span>${key('exp', 'sc-exp', 'Exported')}<span class="muted">${esc(unitLabel)}</span></div>
+      <span class="sc-lg">${grp('Imported', ['off', 'peak', ...(opt.free ? ['free'] : []), ...(opt.car ? ['car'] : [])])}${key('off', 'sc-imp2', 'Off-peak')}${key('peak', 'sc-imp', 'Peak')}${opt.free ? key('free', 'sc-free', 'Free') : ''}${opt.car ? key('car', 'sc-car', 'Car') : ''}</span>${key('exp', 'sc-exp', 'Exported')}<span class="muted">${esc(unitLabel)}</span></div>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Solar generated, grid imported and exported">${g}</svg></figure>`;
 }
 // all of the app's figures, a row a day, with the peak / off-peak split and the cost; folded away by default
@@ -2734,10 +2759,10 @@ function solRawHtml(list, cols) {
   const c = v => v == null ? '<span class="muted">—</span>' : (Math.round(v * 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2 });
   const tot = k => { const v = list.filter(d => d.app && d.app[k] != null); return v.length ? sum(v, d => d.app[k]) : null; }, t = solTotal(list);
   const rows = list.slice().reverse().map(d => `<tr><td class="nowrap"><button class="link-btn" data-act="sol-open" data-v="${esc(d.ds)}" data-w="day">${esc(fmtDate(d.ds, { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' }))}</button></td>
-      ${keys.map(k => `<td class="num">${c(d.app ? solN(d.app[k]) : null)}</td>`).join('')}<td class="num">${c(d.off)}</td><td class="num">${c(d.peak)}</td><td class="num">${d.net != null ? esc(money(d.net)) : '—'}</td></tr>`).join('');
+      ${keys.map(k => `<td class="num">${c(d.app ? solN(d.app[k]) : null)}</td>`).join('')}<td class="num">${c(d.off)}</td><td class="num">${c(d.peak)}</td>${t.free > 0 ? `<td class="num">${c(d.free)}</td>` : ''}<td class="num">${d.net != null ? esc(money(d.net)) : '—'}</td></tr>`).join('');
   return `<section class="panel${collCls('sol-raw')}"><div class="panel-h">${collH('sol-raw', 'All the figures', `${list.length} day${list.length === 1 ? '' : 's'}, as in the ${LBL('solar')} app`)}</div><div class="coll-body">
-    <div class="tbl-wrap"><table class="hist sol-t sol-raw"><thead><tr><th>Day</th>${keys.map(k => `<th class="num">${esc(lab(k))}</th>`).join('')}<th class="num">Off-peak import</th><th class="num">Peak import</th><th class="num">Cost</th></tr></thead>
-    <tbody>${rows}</tbody><tfoot><tr><th>Total</th>${keys.map(k => `<td class="num"><b>${c(tot(k))}</b></td>`).join('')}<td class="num"><b>${c(t.off)}</b></td><td class="num"><b>${c(t.peak)}</b></td><td class="num"><b>${t.net != null ? esc(money(t.net)) : '—'}</b></td></tr></tfoot></table></div>
+    <div class="tbl-wrap"><table class="hist sol-t sol-raw"><thead><tr><th>Day</th>${keys.map(k => `<th class="num">${esc(lab(k))}</th>`).join('')}<th class="num">Off-peak import</th><th class="num">Peak import</th>${t.free > 0 ? '<th class="num">Free import</th>' : ''}<th class="num">Cost</th></tr></thead>
+    <tbody>${rows}</tbody><tfoot><tr><th>Total</th>${keys.map(k => `<td class="num"><b>${c(tot(k))}</b></td>`).join('')}<td class="num"><b>${c(t.off)}</b></td><td class="num"><b>${c(t.peak)}</b></td>${t.free > 0 ? `<td class="num"><b>${c(t.free)}</b></td>` : ''}<td class="num"><b>${t.net != null ? esc(money(t.net)) : '—'}</b></td></tr></tfoot></table></div>
     <p class="hint">kWh, exactly as the ${esc(LBL('solar'))} app's Energy details export (carbon in kg). Off-peak and peak import are split using the smart meter's 20-minute readings and your off-peak hours; cost is the estimate described above.</p></div></section>`;
 }
 // Paid back so far, against the cost typed in "Your system". A date only once there are 12 months of readings: a part year would
@@ -2786,7 +2811,7 @@ function solarFeedHtml() {
     <div class="kpi">${KI('bolt', 'violet')}<span class="lab" title="An estimate from your rates">Electricity cost</span><span class="val">${gbp(t.net)}</span>
       ${rows(row('Off-peak', gbp(t.offCost)), row(pkL, gbp(t.peakCost), hi), row('Standing', gbp(t.standing), { tip: 'Standing charge' }), row('Export', t.earned ? `−${gbp(t.earned)}` : gbp(t.earned), { cls: 'pos' }))}</div>
     <div class="kpi">${KI('down', 'blue')}<span class="lab">Grid imported</span><span class="val">${k1(t.imp)}</span>
-      ${rows(row('Off-peak', n2(t.off), { cost: gbp(t.offCost) }), row(pkL, n2(t.peak), Object.assign({ cost: gbp(t.peakCost) }, hi)))}${t.est ? '<span class="sub"><span class="chip" title="No 20-minute readings for some days: the battery\'s grid top-up is counted as off-peak, the rest as peak">estimate</span></span>' : ''}</div>
+      ${rows(row('Off-peak', n2(t.off), { cost: gbp(t.offCost) }), row(pkL, n2(t.peak), Object.assign({ cost: gbp(t.peakCost) }, hi)), t.free > 0 ? row('Free', n2(t.free), { cost: gbp(0), cls: 'pos', tip: 'Imported during free electricity times' }) : '')}${t.est ? '<span class="sub"><span class="chip" title="No 20-minute readings for some days: the battery\'s grid top-up is counted as off-peak, the rest as peak">estimate</span></span>' : ''}</div>
     <div class="kpi">${KI('up', 'good')}<span class="lab">Grid exported</span><span class="val">${k1(t.exp)}</span>
       ${t.expBat != null || t.expSol != null ? rows(row('From battery', n2(t.expBat)), row('From solar', n2(t.expSol))) : ''}</div>
     <div class="kpi">${KI('sun', 'amber')}<span class="lab">Solar generated</span><span class="val">${k1(t.gen)}</span>
@@ -2797,19 +2822,19 @@ function solarFeedHtml() {
   let buckets, unit;
   if (view === 'day') {
     const d = list[0], gc = (d.curve || {}).grid || [];
-    const hr = Array.from({ length: 24 }, (_, i) => ({ lab: String(i).padStart(2, '0'), tip: `${String(i).padStart(2, '0')}:00–${String(i + 1).padStart(2, '0')}:00`, imp: 0, off: 0, peak: 0, exp: 0, gen: null }));
+    const hr = Array.from({ length: 24 }, (_, i) => ({ lab: String(i).padStart(2, '0'), tip: `${String(i).padStart(2, '0')}:00–${String(i + 1).padStart(2, '0')}:00`, imp: 0, off: 0, peak: 0, free: 0, exp: 0, gen: null })), spans = perksOn(d.ds, en.perks);
     gc.forEach(([m, w], i) => { const dt = Math.min(60, Math.max(1, ((gc[i + 1] || [m + 20])[0]) - m)), e = w * dt / 60000, b = hr[Math.min(23, Math.floor(m / 60))];
-      if (e > 0) { b.imp += e; b[inOff(m, en.elec) ? 'off' : 'peak'] += e; } else b.exp -= e; });
+      if (e > 0) { const fr = e * freeShare(m, dt, spans); b.imp += e; b.free += fr; b[inOff(m, en.elec) ? 'off' : 'peak'] += e - fr; } else b.exp -= e; });
     // scale the meter's readings to the app's day totals, so the hours add up to the summary
     const si = sum(hr, b => b.imp), se = sum(hr, b => b.exp), fi = si && d.imp != null ? d.imp / si : 1, fe = se && d.exp != null ? d.exp / se : 1;
     // each hour's cost at the rates in force that day (from Energy tariffs and its history)
     const pk = rateAt(en, 'elec', 'peak', d.ds), op = rateAt(en, 'elec', 'offpeak', d.ds) ?? pk, ex = rateAt(en, 'exp', 'rate', d.ds);
-    hr.forEach(b => { b.imp *= fi; b.off *= fi; b.peak *= fi; b.exp *= fe;
+    hr.forEach(b => { b.imp *= fi; b.off *= fi; b.peak *= fi; b.free *= fi; b.exp *= fe;
       b.peakCost = pk != null ? b.peak * pk / 100 : null; b.offCost = op != null ? b.off * op / 100 : null; b.earned = ex != null ? b.exp * ex / 100 : null; });
     if (d.car > 0) { // share the day's car kWh over the hours it was charging, in step with the meter
       const cs = carSlots(d), tot = sum(cs, x => x[1]);
-      cs.forEach(([m, w]) => { const b = hr[Math.min(23, Math.floor(m / 60))], k = inOff(m, en.elec) ? 'carOff' : 'carPk'; b[k] = (b[k] || 0) + d.car * w / tot; });
-      hr.forEach(b => { const o1 = Math.min(b.off, b.carOff || 0), p1 = Math.min(b.peak, b.carPk || 0); b.car = o1 + p1; b.offX = b.off - o1; b.peakX = b.peak - p1; if (b.car > 0.005) b.tip2 = `\nCar: about ${kwh1(b.car)} of the import`; });
+      cs.forEach(([m, w]) => { const b = hr[Math.min(23, Math.floor(m / 60))], k = inOff(m, en.elec) ? 'carOff' : 'carPk', c1 = d.car * w / tot, fr = c1 * freeShare(m, 20, spans); b[k] = (b[k] || 0) + c1 - fr; b.carFr = (b.carFr || 0) + fr; });
+      hr.forEach(b => { const o1 = Math.min(b.off, b.carOff || 0), p1 = Math.min(b.peak, b.carPk || 0), f1 = Math.min(b.free, b.carFr || 0); b.car = o1 + p1 + f1; b.freeX = b.free - f1; b.offX = b.off - o1; b.peakX = b.peak - p1; if (b.car > 0.005) b.tip2 = `\nCar: about ${kwh1(b.car)} of the import`; });
     }
     buckets = gc.length ? hr : null; unit = 'kWh each hour';
   } else if (view === 'year') {
@@ -2821,7 +2846,7 @@ function solarFeedHtml() {
       buckets.push(Object.assign({}, x, { lab: view === 'week' ? d.toLocaleDateString('en-GB', { weekday: 'short' }) : String(d.getDate()), tip: fmtDate(ds, { weekday: 'short', day: 'numeric', month: 'short' }) })); }
     unit = 'kWh each day';
   }
-  if (buckets) o += solChart(buckets, unit, { noGen: view === 'day', car: view === 'day' && list[0].car > 0 });
+  if (buckets) o += solChart(buckets, unit, { free: t.free > 0, noGen: view === 'day', car: view === 'day' && list[0].car > 0 });
   if (view === 'day') o += `<p class="hint">Solar isn't shown hour by hour: ${esc(LBL('solar'))} only gives it as a total for the whole day${t.gen != null ? ` (this day <b>${k1(t.gen)}</b>: ${esc(LBL('solar'))} panels ${k1(t.bat)}, ${esc(LBL('roof'))} ${k1(t.roof)})` : ''}. Pick Week or Month to see solar day by day.</p>`;
   o += gasHtml(list, t, view);
   o += carHtml(list, t, view, t.car ? null : lastCar(f.days, days, from, en));
@@ -2830,6 +2855,7 @@ function solarFeedHtml() {
   const notes = [];
   if (t.chg != null || t.dis != null) notes.push(`Battery charged <b>${k1(t.chg)}</b>${t.gridBat != null ? ` (${k1(t.gridBat)} of it from the grid)` : ''} and gave back <b>${k1(t.dis)}</b>${t.expBat ? ` (${k1(t.expBat)} of it exported)` : ''}`);
   if (t.offSave > 0 && t.imp) notes.push(`<b>${Math.round(t.off / t.imp * 100)}%</b> of your grid power was at the off-peak rate: <b>${esc(money(t.offSave))}</b> less than paying the peak rate for it`);
+  if (t.free > 0) notes.push(`<b>${k1(t.free)}</b> of your grid power was free${t.freeSave != null ? `, saving <b>${esc(money(t.freeSave))}</b> at your normal rates` : ''}`);
   if (t.net != null && t.gas != null) notes.push(`Electricity and gas together: <b>${esc(money(t.net + (t.gasCost || 0) + (t.gasStd || 0)))}</b>${t.days > 1 ? `, <b>${esc(money((t.net + (t.gasCost || 0) + (t.gasStd || 0)) / t.days))}</b> a day` : ''}`);
   if (t.meter) notes.push(t.meter === t.days ? 'Grid import is from your electricity smart meter (half-hourly, through Bright): the same figures your supplier bills'
     : `Grid import is from your electricity smart meter for <b>${t.meter} of ${t.days} days</b>; the rest from the ${esc(LBL('solar'))} app until Bright has them`);
@@ -2842,6 +2868,52 @@ function solarFeedHtml() {
   // 4) every figure, folded away
   return o + solRawHtml(list.map(d => Object.assign(d, { net: solTotal([d]).net })), f.columns);
 }
+// what one free time gave: kWh imported in it, and what that would have cost; null until every day it touches has readings
+function perkGot(p, en) {
+  const [a, b] = perkSpan(p), last = b > dayMin(p.date) + 1440 ? addDays(p.date, 1) : p.date, o = { kwh: 0, save: 0 };
+  for (const ds of p.date === last ? [p.date] : [p.date, last]) {
+    const rec = (((S.solarFeed || {}).days) || {})[ds], mt = meterDay(ds, en); if (!rec && !mt.elec) return null;
+    const slots = impSlots({ imp: rec && rec.app ? solN(rec.app.grid_imported) : null, curve: (rec || {}).curve }, mt); if (!slots) return null;
+    const u = freeUse(slots, perksOn(ds, [p]), en), pk = rateAt(en, 'elec', 'peak', ds), op = rateAt(en, 'elec', 'offpeak', ds) ?? pk;
+    o.kwh += u.off + u.peak; o.save = o.save == null || pk == null ? null : o.save + (u.off * op + u.peak * pk) / 100;
+  }
+  return o;
+}
+const PERK_SHOW = 6;
+function perksHtml() {
+  const en = enDoc().energy, all = (en.perks || []).slice().sort((x, y) => (y.date + y.start).localeCompare(x.date + x.start)), sup = enSupplier(en, 'elec');
+  const now = new Date(), nowM = dayMin(isoOf(now)) + now.getHours() * 60 + now.getMinutes(), got = all.map(p => perkGot(p, en)), known = got.filter(Boolean);
+  const tk = sum(known, g => g.kwh), ts = known.length && known.every(g => g.save != null) ? sum(known, g => g.save) : null, n = S.perkAll ? all.length : PERK_SHOW;
+  return `<section class="panel perk-sec" aria-labelledby="perk-h"><div class="panel-h"><h3 id="perk-h">Free electricity</h3><button type="button" class="btn small right" data-act="perk-add">Add free time</button></div>
+    ${all.length ? `${known.length ? `<div class="car-top"><span class="val">${ts != null ? esc(money(ts)) : '—'}</span><span class="muted">saved so far · ${esc(kwh1(tk))} free</span></div>` : ''}
+    <div class="tbl-wrap"><table class="hist"><thead><tr><th>When</th><th class="num">Free kWh</th><th class="num">Saved</th><th></th></tr></thead><tbody>${all.slice(0, n).map((p, i) => { const g = got[i], [a, b] = perkSpan(p);
+      const wait = nowM < a ? 'Coming up' : nowM < b ? 'On now' : 'Waiting for readings';
+      return `<tr><td><b class="nowrap">${esc(fmtDate(p.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</b><div class="muted small">${esc(p.start)}–${esc(p.end)}${tmin(p.end) <= tmin(p.start) && tmin(p.end) > 0 ? ' next day' : ''}</div></td>
+        ${g ? `<td class="num">${esc(kwh1(g.kwh).replace(' kWh', ''))}</td><td class="num">${g.save != null ? `<span class="pos">${esc(money(g.save))}</span>` : '—'}</td>` : `<td class="num" colspan="2"><span class="chip">${wait}</span></td>`}
+        <td class="nowrap act-c"><button type="button" class="icon-btn" data-act="perk-edit" data-id="${esc(p.id)}" aria-label="Change or delete this free time" title="Change or delete">${PENCIL}</button></td></tr>`; }).join('')}</tbody></table></div>
+    ${all.length > PERK_SHOW ? `<button type="button" class="link-btn" data-act="perk-all">${S.perkAll ? 'Show fewer' : `Show all ${all.length}`}</button>` : ''}`
+    : `<div class="empty">When ${esc(sup || 'your supplier')} gives you a free time, add its date and hours here. Grid power you used in it is then costed at 0p.</div>`}
+    <p class="hint">Saved is what that power would have cost at your normal rates. Readings usually arrive the next morning.</p></section>`;
+}
+let perkCtx = null;
+function openPerk(id) {
+  const p = (enDoc().energy.perks || []).find(x => x.id === id); perkCtx = { id: p ? p.id : null, armed: false };
+  $('#perk-title').textContent = p ? 'Change free electricity time' : 'Add free electricity time';
+  $('#perk-date').value = p ? p.date : todayISO(); $('#perk-start').value = p ? p.start : ''; $('#perk-end').value = p ? p.end : '';
+  const del = $('#perk-del'); del.hidden = !p; del.textContent = 'Delete';
+  openSheet('perk-sheet');
+}
+$('#perk-form').addEventListener('submit', async e => {
+  e.preventDefault(); if (!perkCtx) return;
+  const v = { date: $('#perk-date').value, start: $('#perk-start').value.slice(0, 5), end: $('#perk-end').value.slice(0, 5) };
+  if (!v.date || !v.start || !v.end) { toast('Fill in the date, start and end.', true); return; }
+  if (v.start === v.end && v.start !== '00:00') { toast('The start and end are the same. For a whole day, use 00:00 to 00:00.', true); return; }
+  const h = enDoc(), id = perkCtx.id, l = (h.energy.perks || []).slice(), [a, b] = perkSpan(v);
+  if (l.some(p => { if (p.id === id) return false; const [x, y] = perkSpan(p); return x < b && y > a; })) { toast('That overlaps a free time you already have. Change that one instead.', true); return; }
+  const i = l.findIndex(p => p.id === id); if (i >= 0) l[i] = Object.assign({}, l[i], v); else l.push(Object.assign({ id: uid() }, v));
+  h.energy.perks = l; S.home = h; perkCtx = null; closeSheets(); render();
+  try { await saveHome(); toast(i >= 0 ? 'Free time saved.' : 'Free time added.'); } catch {}
+});
 function solarSystemHtml() {
   const sy = solDoc().solar.system, r = sy.roof || {}, a = sy.bat || {};
   const sf = (g, f, l, o2 = {}) => { const v = (sy[g] || {})[f];
@@ -2876,7 +2948,7 @@ function viewSolar() {
     S.home = d; setTimeout(() => saveHome().catch(() => {}), 0);
   }
   const feed = S.solarFeed && Object.keys(S.solarFeed.days || {}).length, manual = ((S.home && S.home.solar && S.home.solar.readings) || []).length;
-  let o = `<div class="monthbar"><h2>Energy</h2>${feed ? '' : '<button class="btn small primary" style="margin-left:auto" data-act="sol-add">Add reading</button>'}</div>`;
+  let o = `<div class="monthbar"><h2>Energy</h2>${feed ? '<button class="btn small" style="margin-left:auto" data-act="perk-add">Add free time</button>' : '<button class="btn small primary" style="margin-left:auto" data-act="sol-add">Add reading</button>'}</div>`;
   o += srcRow('solar', 'elec', 'gas', 'exp');
   if (feed) {
     o += solarFeedHtml();
@@ -2885,7 +2957,7 @@ function viewSolar() {
     if (!S.solarStatus) o += '<div class="banner" role="note"><b>Daily figures from your solar system:</b> add its sign-in to the daily GitHub job (the balance-feed repo) and yesterday\'s generation, import, export and costs appear here each morning, with no PC needed. Until then you can type meter readings by hand.</div>';
     o += solarManual();
   }
-  return o + builtinSection('solar', 'Tariffs') + solarSystemHtml();
+  return o + perksHtml() + builtinSection('solar', 'Tariffs') + solarSystemHtml();
 }
 function energyHtml() {
   const en = enDoc().energy, e = en.elec, g = en.gas, x = en.exp;
@@ -5199,6 +5271,15 @@ document.addEventListener('click', async e => {
     S.enSecond = true; render();
   } else if (act === 'sol-add' || act === 'sol-edit') {
     openSol(act === 'sol-edit' ? el.dataset.id : null);
+  } else if (act === 'perk-add' || act === 'perk-edit') {
+    openPerk(act === 'perk-edit' ? el.dataset.id : null);
+  } else if (act === 'perk-all') {
+    S.perkAll = !S.perkAll; render();
+  } else if (act === 'perk-del') {
+    const id = perkCtx && perkCtx.id; if (!id) return;
+    if (!perkCtx.armed) { perkCtx.armed = true; el.textContent = 'Tap again to delete'; return; }
+    const h = enDoc(); h.energy.perks = (h.energy.perks || []).filter(p => p.id !== id); S.home = h; perkCtx = null; closeSheets(); render();
+    try { await saveHome(); toast('Free time deleted.'); } catch {}
   } else if (act === 'sol-range') {
     S.solRange = el.dataset.v; render();
   } else if (act === 'sol-key') {
