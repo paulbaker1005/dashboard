@@ -829,20 +829,24 @@ function viewOverview() {
   const net = bal ? bal.value + toCome - toPay : null;
   // until the bank files arrive: payments seen in the bank aren't ticked yet, and on a new device the balance may be an old typed-in one
   const wait = feedWaiting(), waitTx = wait && !S.txns, waitBal = wait && !S.feed, upd = '<span class="val wait">Updating…</span>';
+  const nTo = states.filter(x => !x.st.paid).length;
   let h = ovCycle(cyc) + `<section class="kpis sticky" aria-label="Key figures">
       <div class="kpi hero"><span class="lab">Balance today</span>${waitBal ? upd : `<span class="val">${bal ? esc(money(bal.value)) : '—'}</span>`}
         <span class="sub">${waitBal ? '&nbsp;' : bal ? esc(balLine(bal)) + (bal.adj ? ' · ' + esc(signed(bal.adj)) + ' ad hoc' : '') : 'Not set yet'}${bal && !waitBal && feedWarn() ? ` <button type="button" class="chip act ${feedWarn().tone}" data-act="feeds" title="${esc(feedWarn().long)}">${esc(feedWarn().short)}</button>` : ''}</span><button class="tile-btn" data-act="open-sync">Update</button></div>
       <div class="kpi">${KI('left', 'good')}<span class="lab">Left after bills</span>${waitTx || waitBal ? upd : `<span class="val ${net == null ? '' : net >= 0 ? 'pos' : 'neg'}">${net == null ? '—' : esc(money(net, true))}</span>`}<span class="sub">${waitTx || waitBal ? '&nbsp;' : toCome ? `Balance + ${esc(money(toCome, true))} pay to come − bills to go` : 'Balance minus what\'s still to go out'}</span></div>
-      <div class="kpi">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span>${waitTx ? `${upd}<span class="sub">&nbsp;</span>` : `<span class="val">${esc(money(toPay, true))}</span><span class="sub">${states.filter(x => !x.st.paid).length} of ${its.length} payments still to go</span>`}</div>
+      ${waitTx ? `<div class="kpi">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span>${upd}<span class="sub">&nbsp;</span></div>`
+        : `<button type="button" class="kpi kpi-go" data-act="ov-unpaid" aria-pressed="${!!S.ledTo}" title="${S.ledTo ? 'Show every payment' : 'Show only the payments still to go'}">${KI('pay', 'blue')}<span class="lab">Still to pay ${cyc.on ? 'this pay month' : 'this month'}</span><span class="val">${esc(money(toPay, true))}</span><span class="sub">${nTo} of ${its.length} payments still to go</span></button>`}
       <div class="kpi">${KI('trend', 'violet')}<span class="lab">Planned surplus</span><span class="val ${incomeTotal - planned >= 0 ? 'pos' : 'neg'}">${esc(money(incomeTotal - planned, true))}</span><span class="sub">${esc(money(incomeTotal, true))} in · ${esc(money(planned, true))} budgeted</span></div>
     </section>`;
 
-  // ledger
+  // ledger. "Still to pay" shows only the unpaid payments: no dragging then, as the hidden ones have no place on screen
+  const only = !!S.ledTo && !waitTx;
   const groups = ['Spending', 'Savings', 'Bills'];
   const extra = [...new Set(its.map(i => i.group))].filter(g => !groups.includes(g));
   let led = `<section class="panel" aria-labelledby="led-h"><div class="panel-h"><h3 id="led-h">Regular Payments</h3><span class="right">${esc(money(paidAmt, true))} of ${esc(money(planned, true))} paid</span><button class="btn small ${S.armedClear ? 'danger' : ''}" data-act="clear-paid" title="Untick every payment for this month">${S.armedClear ? 'Tap again to clear' : 'Clear all'}</button><button class="btn small" data-act="open-add" title="Add a one-off payment in or out">+ Payment</button><button class="btn small" data-act="edit-line" data-id="">Add line</button></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${planned}" aria-valuenow="${paidAmt}"><span style="width:${planned ? (paidAmt / planned * 100).toFixed(1) : 0}%"></span></div>`;
-  if (incs.length) {
+  if (only) led += `<div class="led-only" role="status"><span>${nTo ? `Showing only the ${plur(nTo, 'payment')} still to go` : 'Every payment has gone out'}</span><button type="button" class="btn small" data-act="ov-unpaid">Show all</button></div>`;
+  if (incs.length && !only) {
     const nIn = incs.length;
     led += `<div class="group group-in"><div class="group-h"><span>Coming in</span><span>${esc(money(sum(incs.filter(x => x.got), x => x.t.m && x.t.paid ? x.t.m.tx.amt : x.inc.monthly), true))} of ${esc(money(incomeTotal, true))} in</span></div>
       <div class="group-items" style="--r3:${Math.max(1, Math.ceil(nIn / 3))};--r2:${Math.max(1, Math.ceil(nIn / 2))};--r1:${nIn}">${incs.map(({ inc, got, exp, t }, n) => {
@@ -855,17 +859,17 @@ function viewOverview() {
   }
   if (!its.length) led += '<div class="empty">No regular payments yet. Use Add line.</div>';
   for (const g of [...groups, ...extra]) {
-    const gs = states.filter(x => x.i.group === g); // kept in your order: drag the handles to change it
-    if (!gs.length && !groups.includes(g)) continue;
+    const gs = states.filter(x => x.i.group === g && !(only && x.st.paid)); // kept in your order: drag the handles to change it
+    if (!gs.length && (only || !groups.includes(g))) continue;
     const n = gs.length;
     led += `<div class="group"><div class="group-h"><span>${esc(g)}</span><span>${esc(money(sum(gs, x => x.i.amount), true))}</span></div>
-      <div class="group-items" data-sort-list="budget" data-group="${esc(g)}" style="--r3:${Math.max(1, Math.ceil(n / 3))};--r2:${Math.max(1, Math.ceil(n / 2))};--r1:${Math.max(1, n)}">`;
+      <div class="group-items"${only ? '' : ` data-sort-list="budget" data-group="${esc(g)}"`} style="--r3:${Math.max(1, Math.ceil(n / 3))};--r2:${Math.max(1, Math.ceil(n / 2))};--r1:${Math.max(1, n)}">`;
     if (!gs.length) led += '<div class="group-empty">No lines yet. Drag one here, or use Add line.</div>';
     for (const { i, st, exp } of gs) {
       const late = !st.paid && exp && lateDays(exp) > 3;
       const bn = st.paid && st.m ? bankNote(st.m.tx, i.amount) : '';
-      led += `<div class="bill ${st.paid ? 'done' : ''}" data-sort-item="${esc(i.id)}">
-        <button class="dh" data-drag="budget" aria-label="Move ${esc(i.name)}: drag, or use the up and down arrow keys" title="Drag to reorder">${GRIP}</button>
+      led += `<div class="bill ${st.paid ? 'done' : ''}"${only ? '' : ` data-sort-item="${esc(i.id)}"`}>
+        ${only ? '<span></span>' : `<button class="dh" data-drag="budget" aria-label="Move ${esc(i.name)}: drag, or use the up and down arrow keys" title="Drag to reorder">${GRIP}</button>`}
         <button class="tick ${st.paid ? 'on' : ''}" data-act="toggle-paid" data-id="${esc(i.id)}" aria-pressed="${st.paid}" aria-label="${st.paid ? 'Mark not paid' : 'Mark paid'}: ${esc(i.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
         <div class="name" title="${esc(i.name)}${i.day ? ' · goes out on the ' + esc(ord(i.day)) : ''}"><span>${esc(i.name)}</span>${bn ? bn : !st.paid && st.m ? `<small title="${esc(st.m.tx.payee || st.m.tx.desc)}">Unticked by you · seen ${esc(shortD(st.m.tx.date))}</small>` : late ? `<small class="late">${S.txns ? 'Not seen in the bank' : 'Not ticked'} · due ${esc(fmtDate(exp, { day: 'numeric', month: 'short' }))}</small>` : exp ? `<small>${esc(cyc.on ? fmtDate(exp, { day: 'numeric', month: 'short' }) : ord(i.day))}</small>` : ''}${i.files && i.files.length ? (i.files.length === 1
           ? `<a class="clip-n" href="${esc(fileHref(i.files[0]))}" target="_blank" rel="noopener" title="Open ${esc(i.files[0].name)}" aria-label="Open ${esc(i.files[0].name)}">${CLIP}</a>`
@@ -1053,7 +1057,7 @@ function viewInsurance() {
   const ids = `<section class="panel id-docs" aria-labelledby="id-h"><div class="panel-h"><h3 id="id-h">Passports &amp; licences</h3><span class="right">Expiry dates only · reminder 6 months before</span></div>
     <div class="id-grid">${idPeople(ins).map(p => `<div class="id-card"><b class="id-name">${esc(p.name)}</b>
       ${ID_DOCS.map(([f, l]) => { const c = idChip(p[f]); return `<label class="date-f"><span>${l} expires</span><input type="date" data-act="idoc" data-id="${esc(p.id)}" data-f="${f}" value="${esc(p[f] || '')}"><em class="chip ${c[1]}">${esc(c[0])}</em></label>`; }).join('')}</div>`).join('')}</div></section>`;
-  const top = `<div class="monthbar"><h2>Cover</h2></div>${cards}${srcRow('ev')}${coverDates()}${ids}${subsSection()}`;
+  const top = `<div class="monthbar"><h2>Cover</h2></div>${cards}${srcRow('ev')}${coverDates()}${pricesHtml()}${ids}${subsSection()}`;
   if (!tab) return top;
   const key = tab.key, v = tab.v;
   // policies newest first; same start date: the one entered later wins
@@ -1506,7 +1510,7 @@ function goCard(t) {
   if (kind === 'line') setTimeout(() => openLine(a), 250);
 }
 // All documents: which page a file belongs to, worked out from its folder (the folders in OneDrive keep their first names)
-const DOC_SECTS = ['Overview', 'Calendar', 'Money', 'Home › House', 'Home › Contents', 'Home › Energy', 'Cover', 'Other folders'];
+const DOC_SECTS = ['Overview', 'Calendar', 'Money', 'Home › Energy', 'Home › House', 'Home › Contents', 'Cover', 'Other folders'];
 function docSection(dir) {
   const [a, b] = String(dir || '').split('/');
   if (a === 'Home') return { Boiler: 'Home › House', 'Energy tariffs': 'Home › Energy', Subscriptions: 'Cover' }[b] || 'Home › Contents';
@@ -1877,7 +1881,7 @@ const NAV_GROUPS = {
   overview: { name: 'Overview', subs: [['overview', 'Overview']] },
   calendar: { name: 'Calendar', subs: [['calendar', 'Calendar']] },
   money: { name: 'Money', subs: [['savings', 'Savings'], ['mortgage', 'Mortgage'], ['pensions', 'Pension']] },
-  house: { name: 'Home', subs: [['property', 'House'], ['home', 'Contents'], ['solar', 'Energy']] },
+  house: { name: 'Home', subs: [['solar', 'Energy'], ['property', 'House'], ['home', 'Contents']] },
   cover: { name: 'Cover', subs: [['insurance', 'Cover']] }
 };
 const GROUP_OF = {}; for (const g in NAV_GROUPS) for (const [r] of NAV_GROUPS[g].subs) GROUP_OF[r] = g;
@@ -2339,9 +2343,59 @@ function coverDates() {
   const chip = d => d < 0 ? ['Overdue', 'bad'] : d === 0 ? ['Today', 'warn'] : d <= 60 ? [`In ${d} day${d === 1 ? '' : 's'}`, d <= 30 ? 'warn' : ''] : d <= 730 ? [`In ${Math.round(d / 30.4)} months`, ''] : [`In ${Math.floor(d / 365.25)} years`, ''];
   const row = r => { const c = chip(r.days); return `<li><button type="button" class="cv-row" ${r.kind === 'id' ? `data-act="id-go" data-k="${esc(r.rid)}"` : dueAction(r)}><span class="cv-d">${esc(fmtDate(r.date))}</span><span class="cv-l"><b>${esc(r.label)}</b>${r.detail ? `<small>${esc(r.detail)}</small>` : ''}</span><em class="chip ${c[1]}">${esc(c[0])}</em></button></li>`; };
   const soon = list.filter(r => r.days <= 365), later = list.filter(r => r.days > 365);
+  const byM = new Map(); for (const r of soon) { const m = r.days < 0 ? 'Overdue' : fmtDate(r.date, { month: 'long', year: 'numeric' }); byM.set(m, [...(byM.get(m) || []), r]); }
+  const months = [...byM]; // a heading for each month, so the busy ones stand out
   return `<section class="panel" aria-labelledby="cv-h"><div class="panel-h"><h3 id="cv-h">Renewals &amp; checks</h3><span class="right">${soon.length ? `${soon.length} in the next 12 months` : 'None in the next 12 months'}</span></div>
-    ${soon.length ? `<ul class="cv-list">${soon.map(row).join('')}</ul>` : ''}
+    ${months.map(([m, l]) => `<div class="cv-m"><h4>${esc(m)}</h4>${l.length > 1 ? `<span class="chip">${l.length} due</span>` : ''}</div><ul class="cv-list">${l.map(row).join('')}</ul>`).join('')}
     ${later.length ? `<button type="button" class="link-btn cv-more" data-act="open-t" data-k="cv-later" aria-expanded="${(collapsedSet()['open:cv-later'] === 1)}">${(collapsedSet()['open:cv-later'] === 1) ? 'Hide' : 'Show'} ${later.length} due later</button>${(collapsedSet()['open:cv-later'] === 1) ? `<ul class="cv-list">${later.map(row).join('')}</ul>` : ''}` : ''}</section>`;
+}
+// ---------- price changes: what each thing cost before and after, worked out from records that are already kept (past policies, tariff and
+// deal history, yearly service charges) plus item.was on a regular payment, which its edit box fills in. Never sent to phones.
+const WAS_MAX = 40;
+function wasAfter(was, old, now) { // a payment's earlier prices once it changes from old to now. Changing it twice in a day counts once
+  const l = (was || []).slice(), t = todayISO(), last = l[l.length - 1];
+  if (last && last.to === t) { if (last.amount === now) l.pop(); return l; }
+  if (!(old > 0) || !(now > 0) || old === now) return l;
+  return [...l, { id: uid(), amount: old, to: t }].slice(-WAS_MAX);
+}
+function priceChanges() {
+  const out = [], ins = S.insurance || {}, add = (key, label, sub, date, a, b, act, o = {}) => { if (a == null || b == null || !(a > 0) || !(b > 0) || Math.abs(a - b) < 0.0005) return; out.push(Object.assign({ key, label, sub, date, a: +a, b: +b, act }, o)); };
+  for (const key of ['house', ...(ins.vehicles || []).map(v => v.policyKey).filter(Boolean)]) {
+    const l = (ins[key] || []).map((r, i) => ({ r, i })).filter(x => x.r.start).sort((x, y) => x.r.start.localeCompare(y.r.start) || x.i - y.i).map(x => x.r);
+    for (let i = 1; i < l.length; i++) {
+      const p = l[i - 1], q = l[i], who = p.insurer && q.insurer && p.insurer !== q.insurer ? `${p.insurer} → ${q.insurer}` : q.insurer || '';
+      const x = p.premium > 0 && q.premium > 0 ? q.premium / p.premium : 1; // old records mix monthly and yearly prices: a jump that big isn't a price change
+      add('pol:' + key, policyName(key), who, q.start, p.premium, q.premium, `data-act="pol-tab" data-key="${esc(key)}"`, { odd: x > 4 || x < 0.25 });
+    }
+  }
+  const en = enDoc().energy, F = { elec: [['peak', 'peak rate'], ['offpeak', 'off-peak rate'], ['standing', 'standing charge']], gas: [['unit', 'unit rate'], ['standing', 'standing charge']], exp: [['rate', 'rate']] };
+  for (const k in F) {
+    const l = [...(en.history || []).filter(r => r.kind === k && r.to).sort((x, y) => x.to.localeCompare(y.to)), en[k]];
+    for (let i = 1; i < l.length; i++) for (const [f, n] of F[k]) add(`en:${k}:${f}`, `${EN_KINDS[k]} ${n}`, l[i].tariff || '', l[i - 1].to, enNum(l[i - 1][f]), enNum(l[i][f]), 'data-act="go-pick" data-r="solar" data-p="solar" data-k="b:energy" data-c="home-energy"', { pence: true, up: k === 'exp' });
+  }
+  for (const m of mortList()) {
+    const l = [...(m.deals || []).filter(d => d.ended).sort((x, y) => x.ended.localeCompare(y.ended)), m];
+    for (let i = 1; i < l.length; i++) add('mort:' + m.id, `${m.name || m.lender || 'Mortgage'} payment`, l[i - 1].rate != null && l[i].rate != null ? `${l[i - 1].rate}% → ${l[i].rate}%` : '', l[i - 1].ended, l[i - 1].monthly, l[i].monthly, `data-act="go-pick" data-r="mortgage" data-p="mortgage" data-k="loan:${esc(m.id)}"`, { hide: true });
+  }
+  const yr = {}; for (const c of ins.svcCharge || []) if ((c.kind || 'Annual charge') === 'Annual charge') yr[c.year] = (yr[c.year] || 0) + (Number(c.amount) || 0);
+  const ys = Object.keys(yr).sort();
+  for (let i = 1; i < ys.length; i++) add('svc', LBL('svc'), 'Yearly charge', ys[i] + '-01-01', yr[ys[i - 1]], yr[ys[i]], 'data-act="go-pick" data-r="property" data-p="property" data-k="b:tri" data-c="home-tri"', { year: ys[i] });
+  for (const i of items()) { const l = [...(i.was || []), i]; for (let n = 1; n < l.length; n++) add('line:' + i.id, i.name, 'Regular payment', l[n - 1].to, l[n - 1].amount, l[n].amount, G.viewer ? '' : `data-act="edit-line" data-id="${esc(i.id)}"`, { hide: true, plain: i.group !== 'Bills' }); }
+  return out.sort((x, y) => y.date.localeCompare(x.date));
+}
+function pricesHtml() {
+  const all = priceChanges(); if (!all.length) return '';
+  const seen = new Set(), now = [], past = []; for (const c of all) { (seen.has(c.key) ? past : now).push(c); seen.add(c.key); } // the latest change to each thing, then the older ones
+  const row = c => {
+    const d = c.b - c.a, up = d > 0, f = v => c.pence ? pence(v) : c.hide && hideVals ? '£xxx' : money(v), tone = c.odd || c.plain || Math.abs(d / c.a) < 0.01 ? '' : up === !!c.up ? 'good' : 'warn';
+    const diff = c.odd ? 'Not compared' : `${up ? '+' : '−'}${f(Math.abs(d))} · ${up ? '+' : '−'}${Math.abs(d / c.a * 100).toFixed(1)}%`;
+    const body = `<span class="cv-d">${esc(c.year || fmtDate(c.date))}</span><span class="cv-l"><b>${esc(c.label)}</b><small>${esc([`${f(c.a)} → ${f(c.b)}`, c.sub].filter(Boolean).join(' · '))}</small>${c.odd ? '<small>One looks monthly and the other yearly</small>' : ''}</span><em class="chip ${tone}">${esc(diff)}</em>`;
+    return `<li>${c.act ? `<button type="button" class="cv-row" ${c.act}>${body}</button>` : `<div class="cv-row still">${body}</div>`}</li>`;
+  };
+  const open = collapsedSet()['open:pr-past'] === 1;
+  return `<section class="panel" aria-labelledby="pr-h"><div class="panel-h"><h3 id="pr-h">Price changes</h3><span class="right">Latest for each</span></div>
+    <ul class="cv-list pr-list">${now.map(row).join('')}</ul>
+    ${past.length ? `<button type="button" class="link-btn cv-more" data-act="open-t" data-k="pr-past" aria-expanded="${open}">${open ? 'Hide' : 'Show'} ${plur(past.length, 'earlier change')}</button>${open ? `<ul class="cv-list pr-list">${past.map(row).join('')}</ul>` : ''}` : ''}</section>`;
 }
 // the estate service charge (shown on the House page; the figures are kept with insurance)
 function triHtml() {
@@ -2703,7 +2757,7 @@ function gainHtml(t, title, all) {
   const m = v => esc(v < 0 ? '−' + money(-v) : money(v)), line = (l, k, v, cls) => `<div class="kl ${cls || ''}"><dt>${l}</dt><dd>${k == null ? '' : esc(kwh1(k))}</dd><dd>${v}</dd></div>`;
   const pay = !cost ? `<button type="button" class="link-btn" data-act="sol-cost">Add what the system cost</button> to see how much of it is paid back.`
     : p.done ? `<b>Paid back</b> on ${esc(fmtDate(p.done))}.`
-    : `<b>${p.pct.toFixed(1)}%</b> of ${esc(money(cost, true))} paid back. ${p.date ? `At the last 12 months' rate (${esc(money(p.year, true))} a year) the rest is paid back around <b>${esc(fmtDate(p.date, { month: 'long', year: 'numeric' }))}</b>.` : `A payback date appears once there are 12 months of readings (from ${esc(fmtDate(p.ready))}), so it isn't based on winter or summer alone.`}`;
+    : `<b>${p.pct.toFixed(1)}%</b> of ${esc(money(cost, true))} paid back, <b>${esc(money(Math.max(0, cost - p.total), true))}</b> to go. ${p.date ? `At the last 12 months' rate (${esc(money(p.year, true))} a year) the rest is paid back around <b>${esc(fmtDate(p.date, { month: 'long', year: 'numeric' }))}</b>.` : `A payback date appears once there are 12 months of readings (from ${esc(fmtDate(p.ready))}), so it isn't based on winter or summer alone.`}`;
   return `<section class="panel gain-sec" aria-labelledby="gain-h"><div class="panel-h"><h3 id="gain-h">Saved by solar and battery</h3><span class="right">Estimate</span></div>
     <div class="gain-g"><div><span class="muted">${esc(title)}</span><span class="val ${t.gain == null ? '' : t.gain < 0 ? 'neg' : 'pos'}">${t.gain == null ? '—' : m(t.gain)}</span>
       ${t.gain == null ? '<p class="hint">No figures for this period, or your rates are missing.</p>' : `<dl class="kls">${line('Used at home', (t.solHome || 0) + (t.batHome || 0), m(t.avoid || 0))}${line('Exported', t.exp, m(t.earned || 0))}${line('Charging the battery', t.gridBat, m(-(t.chgCost || 0)))}</dl>`}</div>
@@ -3785,6 +3839,31 @@ function holReady(t, sp) {
   const rank = { bad: 0, warn: 1, info: 2, ok: 3 };
   return out.map((x, i) => ({ x, i })).sort((p, q) => rank[p.x.tone] - rank[q.x.tone] || p.i - q.i).map(o => o.x);
 }
+/* your own tick list for a holiday: t.checks = [{ id, text, done }]. Until it's first changed, the starting list below is shown and nothing is saved */
+const HOL_CHECKS = ['Packing done', 'Passports packed', 'Travel insurance sorted', 'Money and cards', 'House locked up'];
+const holChecks = t => Array.isArray(t.checks) ? t.checks.filter(c => c && c.id && c.text) : HOL_CHECKS.map((text, i) => ({ id: 'd' + (i + 1), text, done: false }));
+function holChecksHtml(t, fold) { // fold: during the holiday it's tucked away, and left out if it was never used
+  if (fold && !(t.checks || []).length) return '';
+  const l = holChecks(t), n = l.filter(c => c.done).length, id = esc(t.id);
+  const body = `${l.length ? `<div class="progress" role="progressbar" aria-label="Ticked off" aria-valuemin="0" aria-valuemax="${l.length}" aria-valuenow="${n}"><span style="width:${(n / l.length * 100).toFixed(0)}%"></span></div>
+    <ul>${l.map(c => `<li class="${c.done ? 'done' : ''}"><button type="button" class="hol-tick" data-act="hol-tick" data-id="${id}" data-c="${esc(c.id)}" aria-pressed="${!!c.done}"><b class="tick ${c.done ? 'on' : ''}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></b><span>${esc(c.text)}</span></button><button type="button" class="icon-btn" data-act="hol-unlist" data-id="${id}" data-c="${esc(c.id)}" aria-label="Remove ${esc(c.text)}" title="Remove">${TRASH}</button></li>`).join('')}</ul>` : '<p class="muted">Nothing on the list.</p>'}
+    <form class="hol-list-add" data-id="${id}" autocomplete="off"><input type="text" maxlength="80" aria-label="Add an item to the list" placeholder="Add item" required><button class="btn small" type="submit">Add</button></form>`;
+  const head = `${n} of ${l.length}`;
+  return fold ? `<details class="hol-ready hol-list"><summary>Before you go · ${head} ticked</summary>${body}</details>`
+    : `<section class="hol-ready hol-list" aria-label="Your list"><div class="hol-ready-h"><h4 class="hol-h">Your list</h4>${l.length ? `<span class="chip ${n === l.length ? 'good' : ''}">${head} ticked</span>` : ''}</div>${body}</section>`;
+}
+async function holSetChecks(id, fn, msg) { // fn gets the current list and returns the new one
+  const t = holTrips().find(x => x.id === id); if (!t) return;
+  const nt = Object.assign({}, t, { checks: fn(clone(holChecks(t))) });
+  S.cal = Object.assign({}, S.cal, { trips: holTrips().map(x => x.id === id ? nt : x) }); render();
+  try { await saveFin(); if (msg) toast(msg); } catch {}
+}
+document.addEventListener('submit', e => {
+  const f = e.target.closest('.hol-list-add'); if (!f) return; e.preventDefault();
+  const text = f.querySelector('input').value.trim(), id = f.dataset.id; if (!text) return;
+  holSetChecks(id, l => [...l, { id: holId('k'), text, done: false }]);
+  const i = document.querySelector('.hol-list-add input'); if (i) i.focus({ preventScroll: true }); // ready for the next one
+});
 const holTodo = list => list.filter(x => x.tone === 'bad' || x.tone === 'warn').length;
 function holReadyHtml(t, sp) {
   const list = holReady(t, sp), n = holTodo(list), word = { bad: 'Problem', warn: 'To check', info: 'Coming up', ok: 'Done' };
@@ -3822,14 +3901,14 @@ function holNowHtml(t, sp) { // during the holiday: today, tomorrow, and what yo
 function holPanel() {
   const t0 = todayISO(), all = holSorted(), next = all.filter(x => x.sp.end >= t0), past = all.filter(x => x.sp.end < t0).reverse();
   const card = ({ t, sp }) => {
-    const m = holMoney(t), pp = holPassport(t, sp), bad = pp.some(a => a.level === 'bad'), warn = pp.some(a => a.level === 'warn'), d = daysUntil(sp.start), ph = holPhase(sp), todo = ph === 'before' ? holTodo(holReady(t, sp)) : 0;
+    const m = holMoney(t), pp = holPassport(t, sp), bad = pp.some(a => a.level === 'bad'), warn = pp.some(a => a.level === 'warn'), d = daysUntil(sp.start), ph = holPhase(sp), todo = ph === 'before' ? holTodo(holReady(t, sp)) : 0, left = holChecks(t).filter(c => !c.done).length;
     const nextPay = (t.payments || []).filter(p => !p.paid && p.due).sort((a, b) => a.due.localeCompare(b.due))[0];
     return `<button type="button" class="hol-card ${holCol(t)}" data-act="hol-open" data-id="${esc(t.id)}"><i></i><span>
       <b>${esc(holName(t))}</b><small>${esc(fmtDate(sp.start, { day: 'numeric', month: 'short' }))} – ${esc(fmtDate(sp.end))} · ${holNights(sp)} night${holNights(sp) === 1 ? '' : 's'}${d > 0 ? ` · in ${plur(d, 'day')}` : sp.end >= t0 ? ` · <b>${holDayOf(sp)}</b>` : ''}</small>
       ${ph === 'during' ? [['Today', t0], ['Tomorrow', addDays(t0, 1)]].map(([l, k]) => { const it = holItemsOn(k, t).filter(x => x.kind !== 'pay').map(x => [x.time, x.text].filter(Boolean).join(' ')), plan = holShort((t.days || {})[k]); return it.length || plan ? `<small>${l}: ${esc([...it, plan].filter(Boolean).slice(0, 2).join(' · '))}</small>` : ''; }).join('') : ''}
       ${m.owed ? `<small class="hol-owe">${esc(money(m.owed))} still to pay${nextPay ? ' · next ' + esc(fmtDate(nextPay.due)) : ''}</small>` : m.hasPays ? '<small class="hol-paid">All paid</small>' : ''}
       ${bad ? '<small class="hol-pp bad">Passport alert</small>' : warn ? '<small class="hol-pp warn">Passport warning</small>' : ''}
-      ${ph === 'before' ? `<small class="${todo ? 'hol-owe' : 'hol-paid'}">${todo ? `${plur(todo, 'thing')} to check` : 'Ready to go'}</small>` : ''}</span></button>`;
+      ${ph === 'before' ? `<small class="${todo ? 'hol-owe' : left ? '' : 'hol-paid'}">${todo ? `${plur(todo, 'thing')} to check` : left ? 'Bookings are ready' : 'Ready to go'}${left ? ` · ${left} left on your list` : ''}</small>` : ''}</span></button>`;
   };
   return `<section class="panel home-sec${collCls('cal-hols')}"><div class="panel-h">${collH('cal-hols', 'Holidays', next.length ? `${next.length} booked` : '')}<button type="button" class="btn small" data-act="hol-new">+ Add holiday</button></div><div class="coll-body">
     ${next.length ? `<div class="hol-cards">${next.map(card).join('')}</div>` : '<div class="empty">No holidays booked yet. Use <b>+ Add holiday</b> to add one, or to read it from a booking email or photo.</div>'}
@@ -3866,7 +3945,7 @@ function holDetail(t) {
   const docs = `<h4 class="hol-h">Booking documents</h4>${G.viewer ? rowFiles('hol|' + t.id, t.files) || '<p class="muted">None attached.</p>' : filesHtml('hol|' + t.id, t.files)}`;
   const acts = `<div class="hol-acts"><button type="button" class="btn primary" data-act="hol-edit" data-id="${esc(t.id)}">Edit holiday</button>${sp ? `<button type="button" class="btn" data-act="itin-open" data-id="${esc(t.id)}">Print itinerary</button>` : ''}<button type="button" class="btn ghost danger" data-act="hol-del" data-id="${esc(t.id)}">Delete</button></div>`;
   // before: what's left to sort out; during: today first, money last; after: the record
-  const order = ph === 'before' ? [head, holReadyHtml(t, sp), cash, docs, days, h, notes] : ph === 'during' ? [alerts, head, holNowHtml(t, sp), docs, days, h, notes, cash] : [head, cash, days, h, notes, docs];
+  const order = ph === 'before' ? [head, holReadyHtml(t, sp), holChecksHtml(t), cash, docs, days, h, notes] : ph === 'during' ? [alerts, head, holNowHtml(t, sp), docs, days, h, notes, cash, holChecksHtml(t, true)] : [head, cash, days, h, notes, docs];
   return `<div class="hol-d">${order.join('')}${acts}</div>`;
 }
 function holDrawer() { // called by viewCalendar: the open holiday, if any
@@ -4241,7 +4320,7 @@ async function holSaveForm() {
   if (HOL.saving) return; const err = $('#hol-err');
   const f = HOL.form, c = holClean(f);
   const old = f.id && holTrips().find(x => x.id === f.id);
-  const t = Object.assign(c, { id: f.id || holId('hol'), colour: +f.colour || 0, who: (f.who || []).slice(0, 10) }, old && old.files && old.files.length ? { files: old.files } : {});
+  const t = Object.assign(c, { id: f.id || holId('hol'), colour: +f.colour || 0, who: (f.who || []).slice(0, 10) }, old && old.files && old.files.length ? { files: old.files } : {}, old && Array.isArray(old.checks) ? { checks: old.checks } : {});
   if (!t.name) t.name = t.dest || (t.flights[0] && t.flights[0].to) || (t.hotels[0] && t.hotels[0].name) || 'Holiday';
   const sp = holSpan(t);
   if (!sp) { err.textContent = 'Add the first day, or a flight, hotel or cruise date, so it can go on the calendar.'; err.hidden = false; return; }
@@ -4272,6 +4351,8 @@ document.addEventListener('click', e => {
   else if (a === 'hol-open') { e.preventDefault(); e.stopPropagation(); holOpen(el.dataset.id); }
   else if (a === 'hol-edit') holEditForm(el.dataset.id);
   else if (a === 'hol-paid') holTogglePaid(el.dataset.id, el.dataset.p);
+  else if (a === 'hol-tick') holSetChecks(el.dataset.id, l => l.map(c => c.id === el.dataset.c ? Object.assign(c, { done: !c.done }) : c));
+  else if (a === 'hol-unlist') holSetChecks(el.dataset.id, l => l.filter(c => c.id !== el.dataset.c), 'Removed from the list.');
   else if (a === 'hol-del') { const t = holTrips().find(x => x.id === el.dataset.id); if (!t) return;
     askConfirm(`Delete ${holName(t)}?`, 'This deletes the holiday and everything in it (flights, hotels, payments) from the family calendar.', 'Delete', async () => {
       S.cal = Object.assign({}, S.cal, { trips: holTrips().filter(x => x.id !== t.id) }); setPick('calendar', null); render();
@@ -4558,7 +4639,8 @@ function openTxSheet() {
 let lineCtx = null;
 function openLine(id) {
   const it = items().find(i => i.id === id);
-  lineCtx = { id: it ? it.id : null, armed: false };
+  lineCtx = { id: it ? it.id : null, armed: false, was: it ? clone(it.was) || [] : [], amount: it ? Number(it.amount) || 0 : 0 };
+  $('#line-keep').checked = true;
   $('#line-title').textContent = it ? 'Edit budget line' : 'Add budget line';
   $('#line-name').value = it ? it.name : '';
   const g = $('#line-group'); const grp = it ? it.group : ''; // new lines: you pick the section
@@ -4568,9 +4650,18 @@ function openLine(id) {
   $('#line-day').value = it && it.day ? it.day : '';
   $('#line-match').value = it && it.match ? it.match : ''; fillPayees(false);
   const del = $('#line-del'); del.hidden = !it; del.textContent = 'Delete line';
-  lineFiles();
+  lineFiles(); lineWas();
   openSheet('line-sheet');
 }
+// the earlier prices of a regular payment, and the box that keeps the old one when the amount changes. Nothing is saved until Save
+function lineWas() {
+  if (!lineCtx) return; const now = Math.round((parseFloat($('#line-amount').value) || 0) * 100) / 100;
+  $('#line-keep-row').hidden = !(lineCtx.id && lineCtx.amount > 0 && now > 0 && now !== lineCtx.amount);
+  $('#line-keep-t').textContent = `Price change: keep ${money(lineCtx.amount)} in Price changes. Untick if you're fixing a mistake.`;
+  const l = lineCtx.was; $('#line-was').hidden = !l.length;
+  $('#line-was').innerHTML = l.length ? `<span class="flab">Earlier prices</span><ul class="was-list">${l.slice().reverse().map(w => `<li><span><b>${esc(money(w.amount))}</b> until ${esc(fmtDate(w.to))}</span><button type="button" class="icon-btn" data-act="was-del" data-id="${esc(w.id)}" aria-label="Remove ${esc(money(w.amount))} until ${esc(fmtDate(w.to))}" title="Remove">${TRASH}</button></li>`).join('')}</ul>` : '';
+}
+$('#line-amount').addEventListener('input', lineWas);
 // suggestions for the Matches box: payees seen in the bank (money in for pay, money out for payments)
 function fillPayees(inc) {
   const seen = new Map(); for (const t of S.txns || []) if (inc ? t.amt > 0 : t.amt < 0) { const n = t.payee || t.desc; if (n) seen.set(n, (seen.get(n) || 0) + 1); }
@@ -4607,7 +4698,10 @@ $('#line-form').addEventListener('submit', async e => {
   const b = clone(S.budget) || { incomes: [], items: [] };
   const vals = { name: $('#line-name').value.trim() || 'Untitled', group: $('#line-group').value, amount: Math.round((parseFloat($('#line-amount').value) || 0) * 100) / 100,
     day: $('#line-day').value ? Math.min(31, Math.max(1, parseInt($('#line-day').value, 10))) : null, match: $('#line-match').value.trim() || null };
-  if (lineCtx.id) Object.assign(b.items.find(i => i.id === lineCtx.id) || {}, vals);
+  if (lineCtx.id) {
+    const was = $('#line-keep-row').hidden || !$('#line-keep').checked ? lineCtx.was : wasAfter(lineCtx.was, lineCtx.amount, vals.amount), it = b.items.find(i => i.id === lineCtx.id) || {};
+    Object.assign(it, vals); if (was.length) it.was = was; else delete it.was;
+  }
   else b.items.push(Object.assign({ id: uid() }, vals));
   S.budget = b; const isNew = !lineCtx.id; lineCtx = null; closeSheets(); render();
   try { await saveFin('budget'); toast(isNew ? 'Budget line added.' : 'Budget line saved.'); } catch {}
@@ -4945,6 +5039,9 @@ document.addEventListener('click', async e => {
   const armedIn = ctx => { if (!ctx.armed) { ctx.armed = true; el.textContent = 'Tap again to delete'; return false; } return true; };
   if (act === 'feeds') {
     paintFeeds(); openSheet('feeds-sheet');
+  } else if (act === 'ov-unpaid') {
+    S.ledTo = !S.ledTo; render();
+    if (S.ledTo) $('#led-h').closest('.panel').scrollIntoView({ behavior: scrollHow(), block: 'start' });
   } else if (act === 'ov-ledger') {
     $('#led-h').closest('.panel').scrollIntoView({ behavior: scrollHow(), block: 'start' });
   } else if (act === 'go') {
@@ -5194,6 +5291,8 @@ document.addEventListener('click', async e => {
     try { await saveFin('budget'); toast('Income deleted.'); } catch {}
   } else if (act === 'edit-line') {
     openLine(el.dataset.id);
+  } else if (act === 'was-del') {
+    if (lineCtx) { lineCtx.was = lineCtx.was.filter(w => w.id !== el.dataset.id); lineWas(); }
   } else if (act === 'line-del') {
     if (!lineCtx || !lineCtx.id) return;
     const ctx = lineCtx, id = ctx.id;
@@ -5477,7 +5576,7 @@ $('#main').addEventListener('focusout', () => setTimeout(() => {
   const ae = document.activeElement;
   if (S.pendingRender && !($('#main').contains(ae) && ae.matches('input,select,textarea'))) render();
 }, 0));
-window.addEventListener('hashchange', () => { if (route() === 'documents') { S.orphans = null; S.orphansErr = false; }
+window.addEventListener('hashchange', () => { S.ledTo = false; if (route() === 'documents') { S.orphans = null; S.orphansErr = false; }
   if (route() === 'property') for (const k in planUrls) if (planUrls[k] === 'failed') delete planUrls[k]; // a plan that didn't load gets another try
   render(); window.scrollTo(0, 0); });
 
