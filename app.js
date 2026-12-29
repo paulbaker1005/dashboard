@@ -231,6 +231,7 @@ function flush() { // one save at a time, in order
     }
     setSync('Saved to OneDrive');
     saveDueList(); // keep the phone-alert list in step with what you just changed
+    sendCal(); // and what the speaker reads out
   });
   return G.saving.catch(e => {
     setSync('Not saved');
@@ -770,29 +771,55 @@ function bankNote(t, budget, inc) {
   return `<small class="bank${off && !inc ? ' late' : ''}" title="${esc(tip)}">${BANK_IC}${inc ? 'In' : 'Paid'} ${esc(shortD(t.date))}${off ? ` · ${esc(money(a))}` : ''}</small>`;
 }
 const BANK_IC = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 10l9-6 9 6M5 10v8M19 10v8M9 10v8M15 10v8M3 20h18"/></svg>';
-/* ---------- added by voice: things said to the speaker wait at the voice service until you keep or discard them here ---------- */
-// voice-link.json (written by the balance-feed job) holds the address and a key that opens only this list. Nothing said by voice
-// reaches your data until you press Keep, and then it goes through the same saving as typing it in.
+/* ---------- by voice: things said to the speaker wait at the voice service until you keep, delete or discard them here ---------- */
+// voice-link.json (written by the balance-feed job) holds the address and a key for only this list and for sending the calendar
+// (calForVoice). Nothing said by voice reaches your data until you press Keep or Delete, and then it goes through the same saving as typing it in.
 const VOICE_DONE = 'household-finances-voice-done'; // ids already dealt with on this device, so one that couldn't be removed yet doesn't come back
 const voiceDone = () => { try { const v = JSON.parse(localStorage.getItem(VOICE_DONE) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
-const voiceCall = (path, method) => fetch(S.voiceLink.url + path, { method, headers: { Authorization: 'Bearer ' + S.voiceLink.key }, cache: 'no-store' });
+const voiceCall = (path, method, body) => fetch(S.voiceLink.url + path, { method, body, headers: { Authorization: 'Bearer ' + S.voiceLink.key }, cache: 'no-store' });
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-function voiceOk(v) { // only the three kinds the page knows, with sensible values
+function voiceOk(v) { // only the four kinds the page knows, with sensible values
   if (!v || !/^\d{13}-[0-9a-f]{12}$/.test(v.id || '')) return false;
   if (v.type === 'event') return typeof v.title === 'string' && !!v.title.trim() && ISO_DAY.test(v.date) && (v.time === '' || TIME_RE.test(v.time));
+  if (v.type === 'delete') return typeof v.event === 'string' && !!v.event;
   if (v.type === 'free') return ISO_DAY.test(v.date) && TIME_RE.test(v.start) && TIME_RE.test(v.end) && v.start !== v.end;
   return v.type === 'paid' && typeof v.bill === 'string' && !!v.bill.trim();
 }
 async function loadVoice(link) {
-  if (G.viewer || !link || !/^https:\/\/[a-z0-9.-]+$/.test(link.url || '') || !link.key) return;
-  S.voiceLink = link;
+  if (!link || !/^https:\/\/[a-z0-9.-]+$/.test(link.url || '') || !link.key) return;
+  S.voiceLink = link; sendCal();
+  if (G.viewer) return;
   try {
     const r = await voiceCall('/inbox', 'GET'); if (!r.ok) return;
     const done = voiceDone(), all = ((await r.json()).items || []).filter(voiceOk);
     for (const v of all) if (done.includes(v.id)) voiceCall('/inbox/' + v.id, 'DELETE').catch(() => {}); // removed here earlier, but the message didn't get through
-    const next = all.filter(v => !done.includes(v.id));
+    const gone = v => v.type === 'delete' && !G.dirty && !voiceEvent(v); // already deleted by hand
+    for (const v of all) if (!done.includes(v.id) && gone(v)) voiceClear(v.id);
+    const next = all.filter(v => !done.includes(v.id) && !gone(v));
     if (JSON.stringify(next) !== JSON.stringify(S.voice || [])) { S.voice = next; render(); }
   } catch {} // no connection: they are still there next time
+}
+const voiceEvent = v => calList().find(e => e.id === v.event);
+// what the speaker may read out: titles, dates and times for the next 62 days, and holiday names and dates. Never notes, places or who it's for.
+// The same as build() in the balance-feed job's voice.py. Sent when the page opens and after each save, so answers are up to date
+function calForVoice() {
+  const t = todayISO(), last = addDays(t, 61), txt = (s, n = 80) => String(s || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/ · /g, ', ').replace(/\s+/g, ' ').trim().slice(0, n), hm = v => TIME_RE.test(v || '') ? v : '', events = [];
+  const trips = holTrips().filter(x => ISO_DAY.test(x.start) && ISO_DAY.test(x.end) && txt(x.name));
+  for (let i = 0; i < 62; i++) {
+    const k = addDays(t, i);
+    for (const e of calOn(k)) if (txt(e.title)) events.push({ date: k, time: e.allDay ? '' : hm(e.time), end: e.allDay ? '' : hm(e.end), title: txt(e.title), id: txt(e.id, 60), rep: !!e.rep && e.rep !== 'none' });
+    for (const x of trips) for (const [f, w] of [['start', 'starts'], ['end', 'ends']]) if (x[f] === k) events.push({ date: k, time: '', end: '', title: `${txt(x.name)} ${w}`, trip: true });
+  }
+  return { events: events.slice(0, 150), trips: trips.filter(x => x.end >= t && x.start <= last).slice(0, 20).map(x => ({ name: txt(x.name), start: x.start, end: x.end })) };
+}
+let calSent = '';
+async function sendCal() {
+  if (!S.voiceLink || S.mode !== 'graph' || G.dirty) return; // only what is really saved
+  try {
+    const body = JSON.stringify(calForVoice()); if (body === calSent) return;
+    const was = calSent; calSent = body;
+    const r = await voiceCall('/calendar', 'PUT', body).catch(() => null); if ((!r || !r.ok) && calSent === body) calSent = was; // tried again next time
+  } catch {}
 }
 function voiceClear(id) {
   try { localStorage.setItem(VOICE_DONE, JSON.stringify([...voiceDone(), id].slice(-100))); } catch {}
@@ -812,12 +839,13 @@ const voiceBusy = new Set(), voicePick = {}; // being saved now; the payment you
 document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.voiceBill; if (k) voicePick[k] = e.target.value; });
 // each kind shows on the page it belongs to: events on the Calendar, free times above Free electricity, paid bills on the Overview
 function voicePanel(type) {
-  const l = (S.voice || []).filter(v => v.type === type); if (!l.length || G.viewer) return '';
+  const l = (S.voice || []).filter(v => v.type === type || (type === 'event' && v.type === 'delete' && voiceEvent(v))); if (!l.length || G.viewer) return '';
   const day = iso => fmtDate(iso, { weekday: 'short', day: 'numeric', month: 'short' });
   const row = v => {
     const id = esc(v.id), at = new Date(+v.id.slice(0, 13)), said = `Said ${day(isoOf(at))}, ${pad(at.getHours())}:${pad(at.getMinutes())}`;
     let title, sub, pick = '';
     if (v.type === 'event') { title = v.title; sub = `${day(v.date)}, ${v.time || 'all day'}`; }
+    else if (v.type === 'delete') { const e = voiceEvent(v), rep = e.rep && e.rep !== 'none'; title = `Delete ${e.title}?`; sub = rep ? `${(CAL_REPS.find(x => x[0] === e.rep) || ['', 'Repeats'])[1]}, from ${day(e.date)}. Deletes every repeat` : `${day(e.date)}, ${e.allDay ? 'all day' : e.time}`; }
     else if (v.type === 'free') { title = 'Free electricity'; sub = `${day(v.date)}, ${v.start}–${v.end}${tmin(v.end) <= tmin(v.start) && tmin(v.end) > 0 ? ' next day' : ''}`; }
     else {
       const b = voiceBill(v), c = voiceCycle(v), on = voicePick[v.id] ?? (b ? b.id : '');
@@ -825,10 +853,12 @@ function voicePanel(type) {
       pick = `<select data-voice-bill="${id}" aria-label="Which payment is ${esc(v.bill)}?">${b ? '' : '<option value="">Which payment?</option>'}${items().slice().sort((x, y) => voiceHits(v, y) - voiceHits(v, x)).map(i => `<option value="${esc(i.id)}"${on === i.id ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</select>`;
     }
     if (voiceBusy.has(v.id)) return `<li class="voice-row"><div class="act-main">${VOICE_I}<span><b>${esc(title)}</b><small>Saving…</small></span></div></li>`;
+    if (v.type === 'delete') return `<li class="voice-row"><div class="act-main">${VOICE_I}<span><b>${esc(title)}</b><small>${esc(sub)}</small><small>${esc(said)}</small></span></div>
+      <div class="voice-acts"><button type="button" class="btn small danger" data-act="voice-keep" data-id="${id}">Delete</button><button type="button" class="btn small" data-act="voice-drop" data-id="${id}">Don't delete</button></div></li>`;
     return `<li class="voice-row"><div class="act-main">${VOICE_I}<span><b>${esc(title)}</b><small>${esc(sub)}</small><small>${esc(said)}</small></span></div>${pick}
       <div class="voice-acts"><button type="button" class="btn small primary" data-act="voice-keep" data-id="${id}">Keep</button>${v.type === 'paid' ? '' : `<button type="button" class="btn small" data-act="voice-edit" data-id="${id}">Change</button>`}<button type="button" class="btn small" data-act="voice-drop" data-id="${id}">Discard</button></div></li>`;
   };
-  return `<section class="panel voice-panel" aria-labelledby="voice-h"><div class="panel-h"><h3 id="voice-h">Added by voice</h3><span class="act-n">${l.length}</span></div><ul class="act-list">${l.map(row).join('')}</ul></section>`;
+  return `<section class="panel voice-panel" aria-labelledby="voice-h"><div class="panel-h"><h3 id="voice-h">${l.some(v => v.type === 'delete') ? 'By voice' : 'Added by voice'}</h3><span class="act-n">${l.length}</span></div><ul class="act-list">${l.map(row).join('')}</ul></section>`;
 }
 // keeping the same one twice changes nothing: an event keeps its id, a free time joins itself, a tick is already ticked
 async function voiceKeep(v, billId) {
@@ -836,6 +866,10 @@ async function voiceKeep(v, billId) {
     const end = v.time ? tfmt(Math.min(tmins(v.time) + 60, 1439)) : '';
     const f = await calSave({ id: 'evv' + v.id, title: v.title.trim(), who: [], date: v.date, allDay: !v.time, time: v.time, end, rep: 'none', rem: '10080', morn: true });
     return calDone(f, 'Added');
+  }
+  if (v.type === 'delete') {
+    const e = voiceEvent(v); if (!e) return 'It was already deleted.';
+    S.cal = Object.assign({}, S.cal, { events: calList().filter(x => x.id !== e.id) }); render(); await saveFin(); return `Deleted ${e.title}.`;
   }
   if (v.type === 'free') {
     const h = enDoc(), all = perkList([...perkList(h.energy.perks), { id: 'v' + v.id, date: v.date, start: v.start, end: v.end }]), spans = all.map(perkSpan);
@@ -5227,7 +5261,8 @@ document.addEventListener('click', async e => {
     } catch (e) { if (e && e.voice) toast(e.voice, true); } // a save that failed has said so already, and the item stays in the list
     finally { if (voiceBusy.delete(v.id)) render(); }
   } else if (act === 'voice-drop') {
-    voiceClear(el.dataset.id); render(); toast('Discarded.');
+    const del = (S.voice || []).some(v => v.id === el.dataset.id && v.type === 'delete');
+    voiceClear(el.dataset.id); render(); toast(del ? 'Not deleted.' : 'Discarded.');
   } else if (act === 'ov-unpaid') {
     S.ledTo = !S.ledTo; render();
     if (S.ledTo) $('#led-h').closest('.panel').scrollIntoView({ behavior: scrollHow(), block: 'start' });
