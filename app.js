@@ -391,11 +391,20 @@ async function putSibling(name, text) { // saves a file beside the data file, in
 // The phone alerts (morning job, due_alerts.py) read due-list.json: label, date and lead time of the reminders worth an alert.
 // Left out on purpose: NHBC warranty, EPC, appliance warranties and house maintenance jobs. Dates only; no amounts or numbers.
 const ALERT_RIDS = /^(pol:|veh:|mort:|energy:|id:|sav:|note:|home:boiler$|hol:(pp|pay|ci):|bd:)/; // hol: holidays (passport problem, balance to pay, check-in opens); bd: birthdays with the phone alert on
+// reminders set by voice go to the phone on their day only (lead 0), and up to 3 days late if one was kept late
+function remindDue(hid) {
+  const t = todayISO();
+  return calList().filter(e => e.remind && e.morn).map(e => {
+    let d = e.rep && e.rep !== 'none' ? null : e.date;
+    for (let i = 0; d === null && i <= 366; i++) if (calOccurs(e, addDays(t, i))) d = addDays(t, i);
+    return d && d >= addDays(t, -3) ? { rid: 'rem:' + e.id, label: e.title, date: d, lead: 0, hidden: hid['cal:' + e.id] === d } : null;
+  }).filter(Boolean);
+}
 async function saveDueList() {
   if (S.mode !== 'graph' || G.viewer || !G.parent || !S.loadedFin) return;
   try { // never let this get in the way of saving your data
     const hid = (S.layout && S.layout.dueHide) || {};
-    const items = renewals().filter(r => ALERT_RIDS.test(r.rid)).map(r => ({ rid: r.rid, label: r.label, date: r.date, lead: r.plead || r.lead, hidden: hid[r.rid] === r.date })).sort((a, b) => a.rid.localeCompare(b.rid));
+    const items = renewals().filter(r => ALERT_RIDS.test(r.rid)).map(r => ({ rid: r.rid, label: r.label, date: r.date, lead: r.plead || r.lead, hidden: hid[r.rid] === r.date })).concat(remindDue(hid)).sort((a, b) => a.rid.localeCompare(b.rid));
     const key = JSON.stringify(items); if (key === G.dueSaved) return;
     await putSibling('due-list.json', JSON.stringify({ updatedAt: new Date().toISOString(), items }, null, 1)); G.dueSaved = key;
   } catch {}
@@ -778,9 +787,9 @@ const VOICE_DONE = 'household-finances-voice-done'; // ids already dealt with on
 const voiceDone = () => { try { const v = JSON.parse(localStorage.getItem(VOICE_DONE) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const voiceCall = (path, method, body) => fetch(S.voiceLink.url + path, { method, body, headers: { Authorization: 'Bearer ' + S.voiceLink.key }, cache: 'no-store' });
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-function voiceOk(v) { // only the four kinds the page knows, with sensible values
+function voiceOk(v) { // only the five kinds the page knows, with sensible values
   if (!v || !/^\d{13}-[0-9a-f]{12}$/.test(v.id || '')) return false;
-  if (v.type === 'event') return typeof v.title === 'string' && !!v.title.trim() && ISO_DAY.test(v.date) && (v.time === '' || TIME_RE.test(v.time));
+  if (v.type === 'event' || v.type === 'remind') return typeof v.title === 'string' && !!v.title.trim() && ISO_DAY.test(v.date) && (v.time === '' || TIME_RE.test(v.time));
   if (v.type === 'delete') return typeof v.event === 'string' && !!v.event;
   if (v.type === 'free') return ISO_DAY.test(v.date) && TIME_RE.test(v.start) && TIME_RE.test(v.end) && v.start !== v.end;
   return v.type === 'paid' && typeof v.bill === 'string' && !!v.bill.trim();
@@ -807,7 +816,7 @@ function calForVoice() {
   const trips = holTrips().filter(x => ISO_DAY.test(x.start) && ISO_DAY.test(x.end) && txt(x.name));
   for (let i = 0; i < 62; i++) {
     const k = addDays(t, i);
-    for (const e of calOn(k)) if (txt(e.title)) events.push({ date: k, time: e.allDay ? '' : hm(e.time), end: e.allDay ? '' : hm(e.end), title: txt(e.title), id: txt(e.id, 60), rep: !!e.rep && e.rep !== 'none' });
+    for (const e of calOn(k)) if (txt(e.title)) events.push({ date: k, time: e.allDay ? '' : hm(e.time), end: e.allDay ? '' : hm(e.end), title: txt(e.title), id: txt(e.id, 60), rep: !!e.rep && e.rep !== 'none', ...(e.remind === true ? { remind: true } : {}) });
     for (const x of trips) for (const [f, w] of [['start', 'starts'], ['end', 'ends']]) if (x[f] === k) events.push({ date: k, time: '', end: '', title: `${txt(x.name)} ${w}`, trip: true });
   }
   return { events: events.slice(0, 150), trips: trips.filter(x => x.end >= t && x.start <= last).slice(0, 20).map(x => ({ name: txt(x.name), start: x.start, end: x.end })) };
@@ -839,12 +848,13 @@ const voiceBusy = new Set(), voicePick = {}; // being saved now; the payment you
 document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.voiceBill; if (k) voicePick[k] = e.target.value; });
 // each kind shows on the page it belongs to: events on the Calendar, free times above Free electricity, paid bills on the Overview
 function voicePanel(type) {
-  const l = (S.voice || []).filter(v => v.type === type || (type === 'event' && v.type === 'delete' && voiceEvent(v))); if (!l.length || G.viewer) return '';
+  const l = (S.voice || []).filter(v => v.type === type || (type === 'event' && (v.type === 'remind' || (v.type === 'delete' && voiceEvent(v))))); if (!l.length || G.viewer) return '';
   const day = iso => fmtDate(iso, { weekday: 'short', day: 'numeric', month: 'short' });
   const row = v => {
     const id = esc(v.id), at = new Date(+v.id.slice(0, 13)), said = `Said ${day(isoOf(at))}, ${pad(at.getHours())}:${pad(at.getMinutes())}`;
     let title, sub, pick = '';
     if (v.type === 'event') { title = v.title; sub = `${day(v.date)}, ${v.time || 'all day'}`; }
+    else if (v.type === 'remind') { title = v.title; sub = `${day(v.date)}${hasAlertsJob() ? ` · phone alert at ${jobTimes('alerts').first[0]}` : ''}`; }
     else if (v.type === 'delete') { const e = voiceEvent(v), rep = e.rep && e.rep !== 'none'; title = `Delete ${e.title}?`; sub = rep ? `${(CAL_REPS.find(x => x[0] === e.rep) || ['', 'Repeats'])[1]}, from ${day(e.date)}. Deletes every repeat` : `${day(e.date)}, ${e.allDay ? 'all day' : e.time}`; }
     else if (v.type === 'free') { title = 'Free electricity'; sub = `${day(v.date)}, ${v.start}–${v.end}${tmin(v.end) <= tmin(v.start) && tmin(v.end) > 0 ? ' next day' : ''}`; }
     else {
@@ -862,9 +872,9 @@ function voicePanel(type) {
 }
 // keeping the same one twice changes nothing: an event keeps its id, a free time joins itself, a tick is already ticked
 async function voiceKeep(v, billId) {
-  if (v.type === 'event') {
-    const end = v.time ? tfmt(Math.min(tmins(v.time) + 60, 1439)) : '';
-    const f = await calSave({ id: 'evv' + v.id, title: v.title.trim(), who: [], date: v.date, allDay: !v.time, time: v.time, end, rep: 'none', rem: '10080', morn: true });
+  if (v.type === 'event' || v.type === 'remind') {
+    const rm = v.type === 'remind', end = v.time ? tfmt(Math.min(tmins(v.time) + 60, 1439)) : '';
+    const f = await calSave({ id: 'evv' + v.id, title: v.title.trim(), who: [], date: v.date, allDay: !v.time, time: v.time, end, rep: 'none', rem: rm ? '' : '10080', morn: true, remind: rm });
     return calDone(f, 'Added');
   }
   if (v.type === 'delete') {
@@ -3626,7 +3636,7 @@ function calFormPaint() {
   $('#cal-times').hidden = $('#cal-allday').checked;
   const rem = $('#cal-rem').value, morn = $('#cal-morn').checked;
   $('#cal-sum').textContent = !rem && !morn ? 'No alerts. The event still shows on the calendar.'
-    : `Alerts: ${[rem ? calRemText(rem).toLowerCase() : '', morn ? 'morning of the day (07:00)' : ''].filter(Boolean).join(', and ')}. Shown in the bell and the Due bar.`;
+    : `Alerts: ${[rem ? calRemText(rem).toLowerCase() : '', morn ? 'morning of the day (07:00)' : ''].filter(Boolean).join(', and ')}. Shown in the bell and the Due bar${f.remind && morn ? ', and sent to your phone on the day' : ''}.`;
 }
 function calNewForm(pre) {
   calFormFill(Object.assign({ id: null, title: '', who: [], date: todayISO(), allDay: false, time: '09:00', end: '10:00', rep: 'none', rem: '10080', morn: true, where: '', notes: '' }, pre || {}));
@@ -3647,6 +3657,7 @@ function calReadForm() {
 async function calSave(f) {
   const ev = { id: f.id || ('ev' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)), title: f.title, who: f.who || [], date: f.date, allDay: !!f.allDay,
     time: f.allDay ? '' : f.time, end: f.allDay ? '' : f.end, rep: f.rep || 'none', rem: f.rem || '', morn: !!f.morn, where: f.where || '', notes: f.notes || '' };
+  if (f.remind) ev.remind = true; // set by voice: also a phone alert on the day, while "morning of" is ticked (remindDue)
   const list = calList().filter(x => x.id !== ev.id); list.push(ev);
   S.cal = Object.assign({}, S.cal, { events: list }); render();
   await saveFin();
@@ -5256,7 +5267,7 @@ document.addEventListener('click', async e => {
       const msg = await voiceKeep(v, sel && sel.value); voiceClear(v.id);
       voiceBusy.delete(v.id); render();
       if (act === 'voice-keep') toast(msg);
-      else if (v.type === 'event') calOpenEvent('evv' + v.id);
+      else if (v.type === 'event' || v.type === 'remind') calOpenEvent('evv' + v.id);
       else { const p = perkList(enDoc().energy.perks).find(x => { const [a, b] = perkSpan(x), [c, d] = perkSpan(v); return a <= c && b >= d; }); if (p) openPerk(p.id); }
     } catch (e) { if (e && e.voice) toast(e.voice, true); } // a save that failed has said so already, and the item stays in the list
     finally { if (voiceBusy.delete(v.id)) render(); }
