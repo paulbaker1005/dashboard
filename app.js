@@ -810,13 +810,14 @@ const voiceCycle = v => payCycle(isoOf(new Date(+v.id.slice(0, 13)))); // the pa
 const VOICE_I = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 const voiceBusy = new Set(), voicePick = {}; // being saved now; the payment you chose, so a redraw doesn't lose it
 document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.voiceBill; if (k) voicePick[k] = e.target.value; });
-function ovVoice() {
-  const l = S.voice || []; if (!l.length || G.viewer) return '';
+// each kind shows on the page it belongs to: events on the Calendar, free times above Free electricity, paid bills on the Overview
+function voicePanel(type) {
+  const l = (S.voice || []).filter(v => v.type === type); if (!l.length || G.viewer) return '';
   const day = iso => fmtDate(iso, { weekday: 'short', day: 'numeric', month: 'short' });
   const row = v => {
     const id = esc(v.id), at = new Date(+v.id.slice(0, 13)), said = `Said ${day(isoOf(at))}, ${pad(at.getHours())}:${pad(at.getMinutes())}`;
     let title, sub, pick = '';
-    if (v.type === 'event') { title = v.title; sub = `Calendar · ${day(v.date)}, ${v.time || 'all day'}`; }
+    if (v.type === 'event') { title = v.title; sub = `${day(v.date)}, ${v.time || 'all day'}`; }
     else if (v.type === 'free') { title = 'Free electricity'; sub = `${day(v.date)}, ${v.start}–${v.end}${tmin(v.end) <= tmin(v.start) && tmin(v.end) > 0 ? ' next day' : ''}`; }
     else {
       const b = voiceBill(v), c = voiceCycle(v), on = voicePick[v.id] ?? (b ? b.id : '');
@@ -827,7 +828,7 @@ function ovVoice() {
     return `<li class="voice-row"><div class="act-main">${VOICE_I}<span><b>${esc(title)}</b><small>${esc(sub)}</small><small>${esc(said)}</small></span></div>${pick}
       <div class="voice-acts"><button type="button" class="btn small primary" data-act="voice-keep" data-id="${id}">Keep</button>${v.type === 'paid' ? '' : `<button type="button" class="btn small" data-act="voice-edit" data-id="${id}">Change</button>`}<button type="button" class="btn small" data-act="voice-drop" data-id="${id}">Discard</button></div></li>`;
   };
-  return `<section class="panel ov-voice" aria-labelledby="voice-h"><div class="panel-h"><h3 id="voice-h">Added by voice</h3><span class="act-n">${l.length}</span></div><ul class="act-list">${l.map(row).join('')}</ul></section>`;
+  return `<section class="panel voice-panel" aria-labelledby="voice-h"><div class="panel-h"><h3 id="voice-h">Added by voice</h3><span class="act-n">${l.length}</span></div><ul class="act-list">${l.map(row).join('')}</ul></section>`;
 }
 // keeping the same one twice changes nothing: an event keeps its id, a free time joins itself, a tick is already ticked
 async function voiceKeep(v, billId) {
@@ -981,7 +982,7 @@ function viewOverview() {
 
   const late = waitTx ? [] : [...incs.filter(x => !x.got && lateDays(x.exp) > 3).map(x => x.inc.name), ...states.filter(x => !x.st.paid && lateDays(x.exp) > 3).map(x => x.i.name)];
   const t0 = todayISO(), wk = addDays(t0, 6), soon = waitTx ? [] : states.filter(x => !x.st.paid && x.exp && x.exp >= t0 && x.exp <= wk);
-  h += ovQuick() + `<div class="ov-now"><div class="ov-left">${ovVoice()}${ovAction(late)}${ovFacts()}</div>${ovSoon(soon, wk)}</div>`;
+  h += ovQuick() + `<div class="ov-now"><div class="ov-left">${voicePanel('paid')}${ovAction(late)}${ovFacts()}</div>${ovSoon(soon, wk)}</div>`;
   const PANELS = { budget: led, split: splitHtml };
   const withHandle = html => html.replace('<div class="panel-h">', `<div class="panel-h"><button class="dh" data-drag="ov" aria-label="Move this box: drag, or use the arrow keys" title="Drag to move this box">${GRIP}</button>`);
   h += `<div class="ov-stack" data-sort-list="ov" data-col="order">${ovLayout().filter(id => PANELS[id]).map(id => `<div class="ov-item" data-sort-item="${id}">${withHandle(PANELS[id])}</div>`).join('')}</div>`;
@@ -3059,7 +3060,7 @@ function viewSolar() {
     if (!S.solarStatus) o += '<div class="banner" role="note"><b>Daily figures from your solar system:</b> add its sign-in to the daily GitHub job (the balance-feed repo) and yesterday\'s generation, import, export and costs appear here each morning, with no PC needed. Until then you can type meter readings by hand.</div>';
     o += solarManual();
   }
-  return o + perksHtml() + builtinSection('solar', 'Tariffs') + solarSystemHtml();
+  return o + voicePanel('free') + perksHtml() + builtinSection('solar', 'Tariffs') + solarSystemHtml();
 }
 function energyHtml() {
   const en = enDoc().energy, e = en.elec, g = en.gas, x = en.exp;
@@ -3542,7 +3543,7 @@ function viewCalendar() {
   }
   const month = new Date(y, m, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
   holDrawer();
-  return `<div class="cal-top"><h2>Family calendar</h2></div>${holAlertBanner()}
+  return `<div class="cal-top"><h2>Family calendar</h2></div>${holAlertBanner()}${voicePanel('event')}
     <div class="cal-wrap">
       <section class="panel cal-month" aria-label="${esc(month)}">
         <div class="cal-bar"><button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">${DR_PREV}</button><b>${esc(month)}</b><button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">${DR_NEXT}</button>
